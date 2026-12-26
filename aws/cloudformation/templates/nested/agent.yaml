@@ -297,8 +297,12 @@ Resources:
                 Condition:
                   StringEquals:
                     kms:ViaService: !Sub "bedrock-agentcore.${AWS::Region}.amazonaws.com"
-                  Bool:
-                    kms:GrantIsForAWSResource: "true"
+                    kms:GrantConstraintType: EncryptionContextSubset
+                  # CreateGrant requires Operations, so ForAllValues cannot match an empty set.
+                  ForAllValues:StringEquals:
+                    kms:GrantOperations: [Decrypt, GenerateDataKey]
+                  StringLike:
+                    kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/agcg-${StrippedRegion}-${Context}-${Descriptor}-*-${EnvironmentType}-*"
 
   Gateway:
     Type: AWS::BedrockAgentCore::Gateway

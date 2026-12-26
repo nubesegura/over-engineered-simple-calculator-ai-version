@@ -184,7 +184,8 @@ Resources:
                 aws:PrincipalArn:
                   - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-api-${EnvironmentType}"
                   - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-harness-${EnvironmentType}"
-          # Grant (d): the gateway role uses the key for the gateway only (service, gateway context).
+          # Grant (d): the gateway role uses the key for the gateway only (service, gateway context). The context
+          # is checked when a request carries one; the check made at gateway creation may send none.
           - Sid: GatewayDataKey
             Effect: Allow
             Principal:
@@ -199,7 +200,7 @@ Resources:
                 kms:ViaService: !Sub "bedrock-agentcore.${AWS::Region}.amazonaws.com"
               ArnEquals:
                 aws:PrincipalArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-gateway-${EnvironmentType}"
-              StringLike:
+              StringLikeIfExists:
                 kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/agcg-${StrippedRegion}-${Context}-${Descriptor}-*-${EnvironmentType}-*"
           - Sid: GatewayKeyDescribeAndGrant
             Effect: Allow
@@ -223,10 +224,14 @@ Resources:
               StringEquals:
                 kms:CallerAccount: !Ref AWS::AccountId
                 kms:ViaService: !Sub "bedrock-agentcore.${AWS::Region}.amazonaws.com"
+                kms:GrantConstraintType: EncryptionContextSubset
               ArnEquals:
                 aws:PrincipalArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-gateway-${EnvironmentType}"
-              Bool:
-                kms:GrantIsForAWSResource: "true"
+              # CreateGrant requires Operations, so ForAllValues cannot match an empty set.
+              ForAllValues:StringEquals:
+                kms:GrantOperations: [Decrypt, GenerateDataKey]
+              StringLike:
+                kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/agcg-${StrippedRegion}-${Context}-${Descriptor}-*-${EnvironmentType}-*"
           # Grant (d): the api role reads and writes the quota table (DynamoDB encrypts with this key).
           - Sid: QuotaTableUsers
             Effect: Allow
@@ -386,7 +391,8 @@ Resources:
                 aws:PrincipalArn:
                   - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-api-${EnvironmentType}"
                   - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-harness-${EnvironmentType}"
-          # Grant (d): the gateway role uses the key for the gateway only (service, gateway context).
+          # Grant (d): the gateway role uses the key for the gateway only (service, gateway context). The context
+          # is checked when a request carries one; the check made at gateway creation may send none.
           - Sid: GatewayDataKey
             Effect: Allow
             Principal:
@@ -401,7 +407,7 @@ Resources:
                 kms:ViaService: !Sub "bedrock-agentcore.${AWS::Region}.amazonaws.com"
               ArnEquals:
                 aws:PrincipalArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-gateway-${EnvironmentType}"
-              StringLike:
+              StringLikeIfExists:
                 kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/agcg-${StrippedRegion}-${Context}-${Descriptor}-*-${EnvironmentType}-*"
           - Sid: GatewayKeyDescribeAndGrant
             Effect: Allow
@@ -425,10 +431,14 @@ Resources:
               StringEquals:
                 kms:CallerAccount: !Ref AWS::AccountId
                 kms:ViaService: !Sub "bedrock-agentcore.${AWS::Region}.amazonaws.com"
+                kms:GrantConstraintType: EncryptionContextSubset
               ArnEquals:
                 aws:PrincipalArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-gateway-${EnvironmentType}"
-              Bool:
-                kms:GrantIsForAWSResource: "true"
+              # CreateGrant requires Operations, so ForAllValues cannot match an empty set.
+              ForAllValues:StringEquals:
+                kms:GrantOperations: [Decrypt, GenerateDataKey]
+              StringLike:
+                kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/agcg-${StrippedRegion}-${Context}-${Descriptor}-*-${EnvironmentType}-*"
           # Grant (d): the api role reads and writes the quota table (DynamoDB encrypts with this key).
           - Sid: QuotaTableUsers
             Effect: Allow

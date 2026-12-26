@@ -182,13 +182,21 @@ def key_policy_violations(template: Template) -> list[str]:
                     problems.append(f"{logical_id}: {sid} without a bounded kms:ViaService")
                 if not _principal_arns(statement):
                     problems.append(f"{logical_id}: {sid} without aws:PrincipalArn")
-            if (
-                "kms:CreateGrant" in actions
-                and _condition_value(statement, "Bool", "kms:GrantIsForAWSResource") != "true"
-            ):
-                problems.append(f"{logical_id}: {sid} CreateGrant without kms:GrantIsForAWSResource")
+            if "kms:CreateGrant" in actions and not _grant_is_bounded(statement):
+                problems.append(f"{logical_id}: {sid} CreateGrant without the grant bounds")
         problems += _expected_statement_problems(logical_id, found)
     return problems
+
+
+def _grant_is_bounded(statement: dict[str, Any]) -> bool:
+    """Encryption context constraint, only the two data operations, and the context of the gateway of this stack."""
+    context = _condition_value(statement, "StringLike", "kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn")
+    operations = _condition_value(statement, "ForAllValues:StringEquals", "kms:GrantOperations")
+    return (
+        _condition_value(statement, "StringEquals", "kms:GrantConstraintType") == "EncryptionContextSubset"
+        and sorted(as_list(operations)) == ["Decrypt", "GenerateDataKey"]
+        and sub_text(context) == GATEWAY_ARN
+    )
 
 
 def _expected_statement_problems(logical_id: str, found: dict[str, dict[str, Any]]) -> list[str]:
@@ -243,7 +251,9 @@ def _gateway_context_problems(logical_id: str, found: dict[str, dict[str, Any]])
     statement = found.get("GatewayDataKey")
     if statement is None:
         return []
-    context = _condition_value(statement, "StringLike", "kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn")
+    context = _condition_value(
+        statement, "StringLikeIfExists", "kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn"
+    )
     if sub_text(context) != GATEWAY_ARN:
         return [f"{logical_id}: GatewayDataKey is not bounded to the gateway of this stack by encryption context"]
     return []
@@ -521,7 +531,7 @@ def test_planted_weak_key_policy(cfn_load: Loader, controls: Path) -> None:
         "DeadLetterProducers without kms:CallerAccount",
         "DeadLetterProducers without a bounded kms:ViaService",
         "DeadLetterProducers without aws:PrincipalArn",
-        "GatewayKeyGrant CreateGrant without kms:GrantIsForAWSResource",
+        "GatewayKeyGrant CreateGrant without the grant bounds",
         "missing statement GuardrailUsers",
         "missing statement QuotaTableUsers",
         "unexpected statement UsageForEveryone",
@@ -602,13 +612,23 @@ KEY_MUTATIONS: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
         "GuardrailUsers actions differ from the design",
     ),
     (
-        "gateway grant without the aws resource condition",
-        lambda b: _statement(b, "GatewayKeyGrant")["Condition"].pop("Bool"),
-        "GatewayKeyGrant CreateGrant without kms:GrantIsForAWSResource",
+        "gateway grant without the constraint type",
+        lambda b: _statement(b, "GatewayKeyGrant")["Condition"]["StringEquals"].pop("kms:GrantConstraintType"),
+        "GatewayKeyGrant CreateGrant without the grant bounds",
+    ),
+    (
+        "gateway grant with any operation",
+        lambda b: _statement(b, "GatewayKeyGrant")["Condition"].pop("ForAllValues:StringEquals"),
+        "GatewayKeyGrant CreateGrant without the grant bounds",
+    ),
+    (
+        "gateway grant without the gateway context",
+        lambda b: _statement(b, "GatewayKeyGrant")["Condition"].pop("StringLike"),
+        "GatewayKeyGrant CreateGrant without the grant bounds",
     ),
     (
         "gateway data key without the gateway context",
-        lambda b: _statement(b, "GatewayDataKey")["Condition"].pop("StringLike"),
+        lambda b: _statement(b, "GatewayDataKey")["Condition"].pop("StringLikeIfExists"),
         "GatewayDataKey is not bounded to the gateway of this stack",
     ),
     (

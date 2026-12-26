@@ -40,6 +40,10 @@ FUNCTION_ARN = f"{PARTITION_ARN}:lambda:${{AWS::Region}}:${{AWS::AccountId}}:fun
 GATEWAY_ARN = (
     f"{PARTITION_ARN}:bedrock-agentcore:${{AWS::Region}}:${{AWS::AccountId}}:gateway/${{Gateway.GatewayIdentifier}}"
 )
+GATEWAY_KEY_CONTEXT = (
+    f"{PARTITION_ARN}:bedrock-agentcore:${{AWS::Region}}:${{AWS::AccountId}}:"
+    "gateway/agcg-${StrippedRegion}-${Context}-${Descriptor}-*-${EnvironmentType}-*"
+)
 GUARDRAIL_ARN = f"{PARTITION_ARN}:bedrock:${{AWS::Region}}:${{AWS::AccountId}}:guardrail/${{Guardrail.GuardrailId}}"
 HARNESS_ARN = f"{PARTITION_ARN}:bedrock-agentcore:${{AWS::Region}}:${{AWS::AccountId}}:harness/${{Harness.HarnessId}}"
 BOUNDARY_ARN = f"{PARTITION_ARN}:iam::${{AWS::AccountId}}:policy/${{PermissionsBoundaryName}}"
@@ -353,8 +357,13 @@ def gateway_role_policy_violations(template: Template) -> list[str]:
     grant = _by_sid(found, "GrantKeyToGateway")
     if _actions(grant) != {"kms:CreateGrant"}:
         problems.append("GatewayRole: GrantKeyToGateway is not CreateGrant")
-    if _condition(grant, "Bool", "kms:GrantIsForAWSResource") != "true":
-        problems.append("GatewayRole: CreateGrant without kms:GrantIsForAWSResource")
+    context = _condition(grant, "StringLike", "kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn")
+    if (
+        _condition(grant, "StringEquals", "kms:GrantConstraintType") != "EncryptionContextSubset"
+        or _condition(grant, "ForAllValues:StringEquals", "kms:GrantOperations") != ["Decrypt", "GenerateDataKey"]
+        or sub_text(context) != GATEWAY_KEY_CONTEXT
+    ):
+        problems.append("GatewayRole: CreateGrant without the grant bounds")
     for statement in (use, grant):
         if statement.get("Resource") != {"Ref": "KmsKeyArn"}:
             problems.append(f"GatewayRole: {statement.get('Sid')} is not on the environment key")
@@ -962,9 +971,23 @@ DEFECTS: list[tuple[str, str, Change, str]] = [
     ),
     (
         "gateway_role",
-        "key grant without the aws resource condition",
-        lambda t: _statement(t, "GatewayRole", "GrantKeyToGateway")["Condition"].pop("Bool"),
-        "CreateGrant without kms:GrantIsForAWSResource",
+        "key grant without the constraint type",
+        lambda t: _statement(t, "GatewayRole", "GrantKeyToGateway")["Condition"]["StringEquals"].pop(
+            "kms:GrantConstraintType"
+        ),
+        "CreateGrant without the grant bounds",
+    ),
+    (
+        "gateway_role",
+        "key grant with any operation",
+        lambda t: _statement(t, "GatewayRole", "GrantKeyToGateway")["Condition"].pop("ForAllValues:StringEquals"),
+        "CreateGrant without the grant bounds",
+    ),
+    (
+        "gateway_role",
+        "key grant without the gateway context",
+        lambda t: _statement(t, "GatewayRole", "GrantKeyToGateway")["Condition"].pop("StringLike"),
+        "CreateGrant without the grant bounds",
     ),
     (
         "gateway_role",
