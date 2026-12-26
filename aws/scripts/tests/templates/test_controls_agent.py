@@ -367,7 +367,7 @@ def gateway_role_policy_violations(template: Template) -> list[str]:
     for statement in (use, grant):
         if statement.get("Resource") != {"Ref": "KmsKeyArn"}:
             problems.append(f"GatewayRole: {statement.get('Sid')} is not on the environment key")
-        if _condition(statement, "StringEquals", "kms:ViaService") != via:
+        if _condition(statement, "StringEqualsIfExists", "kms:ViaService") != via:
             problems.append(f"GatewayRole: {statement.get('Sid')} without the ViaService condition")
     return problems
 
@@ -992,7 +992,7 @@ DEFECTS: list[tuple[str, str, Change, str]] = [
     (
         "gateway_role",
         "key use without via service",
-        lambda t: _statement(t, "GatewayRole", "UseKeyForGateway")["Condition"].pop("StringEquals"),
+        lambda t: _statement(t, "GatewayRole", "UseKeyForGateway")["Condition"].pop("StringEqualsIfExists"),
         "without the ViaService condition",
     ),
     (

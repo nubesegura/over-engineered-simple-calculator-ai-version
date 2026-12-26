@@ -78,9 +78,25 @@ EXPECTED_STATEMENTS: dict[str, tuple[str, frozenset[str], tuple[str, ...], str |
     ),
     "GuardrailUsers": ("role", frozenset({"kms:Decrypt"}), ("api", "harness"), "bedrock"),
     "GatewayDataKey": ("role", frozenset({"kms:Decrypt", "kms:GenerateDataKey"}), ("gateway",), "bedrock-agentcore"),
+    "GatewayDataKeyByArn": (
+        "role",
+        frozenset({"kms:Decrypt", "kms:GenerateDataKey"}),
+        ("gateway",),
+        "bedrock-agentcore",
+    ),
     "GatewayKeyDescribeAndGrant": ("role", frozenset({"kms:DescribeKey"}), ("gateway",), "bedrock-agentcore"),
     "GatewayKeyGrant": ("role", frozenset({"kms:CreateGrant"}), ("gateway",), "bedrock-agentcore"),
     "QuotaTableUsers": ("role", frozenset({"kms:Decrypt", "kms:GenerateDataKey"}), ("api",), "dynamodb"),
+}
+# The gateway service calls the key with its role and without kms:ViaService: the value is checked when present.
+VIA_IF_EXISTS = ("GatewayDataKey", "GatewayDataKeyByArn", "GatewayKeyDescribeAndGrant", "GatewayKeyGrant")
+# Required encryption context of each gateway data key statement: context key and value.
+GATEWAY_DATA_CONTEXTS = {
+    "GatewayDataKey": (
+        "kms:EncryptionContext:gatewayId",
+        "agcg-${StrippedRegion}-${Context}-${Descriptor}-*-${EnvironmentType}-*",
+    ),
+    "GatewayDataKeyByArn": ("kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn", GATEWAY_ARN),
 }
 # kms:ViaService services of each statement of kind "deploy".
 DEPLOY_VIAS = {"DeployRoleCreatorUse": ["bedrock", "bedrock-agentcore"], "DeployRoleTableCreate": ["dynamodb"]}
@@ -124,16 +140,20 @@ def _principal_arns(statement: dict[str, Any]) -> list[str | None]:
     return [sub_text(v) for v in as_list(_condition_value(statement, "ArnEquals", "aws:PrincipalArn"))]
 
 
+def _via_operator(statement: dict[str, Any]) -> str:
+    return "StringEqualsIfExists" if statement.get("Sid") in VIA_IF_EXISTS else "StringEquals"
+
+
 def _vias(statement: dict[str, Any]) -> list[str]:
     """Every kms:ViaService of a statement, sorted: the service name, or the raw value when it has another form."""
-    values = as_list(_condition_value(statement, "StringEquals", "kms:ViaService"))
+    values = as_list(_condition_value(statement, _via_operator(statement), "kms:ViaService"))
     pattern = r"([a-z0-9-]+)\.\$\{AWS::Region\}\.amazonaws\.com"
     texts = [sub_text(v) or str(v) for v in values]
     return sorted(m.group(1) if (m := re.fullmatch(pattern, t)) else t for t in texts)
 
 
 def _via(statement: dict[str, Any]) -> str | None:
-    text = sub_text(_condition_value(statement, "StringEquals", "kms:ViaService"))
+    text = sub_text(_condition_value(statement, _via_operator(statement), "kms:ViaService"))
     match = re.fullmatch(r"([a-z0-9-]+)\.\$\{AWS::Region\}\.amazonaws\.com", text or "")
     return match.group(1) if match else None
 
@@ -248,15 +268,12 @@ def _service_statement_problems(logical_id: str, found: dict[str, dict[str, Any]
 
 
 def _gateway_context_problems(logical_id: str, found: dict[str, dict[str, Any]]) -> list[str]:
-    statement = found.get("GatewayDataKey")
-    if statement is None:
-        return []
-    context = _condition_value(
-        statement, "StringLikeIfExists", "kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn"
-    )
-    if sub_text(context) != GATEWAY_ARN:
-        return [f"{logical_id}: GatewayDataKey is not bounded to the gateway of this stack by encryption context"]
-    return []
+    problems: list[str] = []
+    for sid, (key, value) in GATEWAY_DATA_CONTEXTS.items():
+        statement = found.get(sid)
+        if statement is not None and sub_text(_condition_value(statement, "StringLike", key)) != value:
+            problems.append(f"{logical_id}: {sid} is not bounded to the gateway of this stack by encryption context")
+    return problems
 
 
 def key_resource_violations(template: Template) -> list[str]:
@@ -626,11 +643,40 @@ KEY_MUTATIONS: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
         lambda b: _statement(b, "GatewayKeyGrant")["Condition"].pop("StringLike"),
         "GatewayKeyGrant CreateGrant without the grant bounds",
     ),
-    (
-        "gateway data key without the gateway context",
-        lambda b: _statement(b, "GatewayDataKey")["Condition"].pop("StringLikeIfExists"),
-        "GatewayDataKey is not bounded to the gateway of this stack",
-    ),
+    *[
+        (
+            f"{sid} without the gateway context",
+            lambda b, sid=sid: _statement(b, sid)["Condition"].pop("StringLike"),
+            f"{sid} is not bounded to the gateway of this stack",
+        )
+        for sid in GATEWAY_DATA_CONTEXTS
+    ],
+    *[
+        (
+            f"{sid} with an optional gateway context",
+            lambda b, sid=sid: _statement(b, sid)["Condition"].update(
+                {"StringLikeIfExists": _statement(b, sid)["Condition"].pop("StringLike")}
+            ),
+            f"{sid} is not bounded to the gateway of this stack",
+        )
+        for sid in GATEWAY_DATA_CONTEXTS
+    ],
+    *[
+        (
+            f"{sid} without the service condition",
+            lambda b, sid=sid: _statement(b, sid)["Condition"].pop("StringEqualsIfExists"),
+            f"{sid} kms:ViaService is not bedrock-agentcore",
+        )
+        for sid in VIA_IF_EXISTS
+    ],
+    *[
+        (
+            f"{sid} without the principal",
+            lambda b, sid=sid: _statement(b, sid)["Condition"].pop("ArnEquals"),
+            f"{sid} without aws:PrincipalArn",
+        )
+        for sid in VIA_IF_EXISTS
+    ],
     (
         "quota table users on the wrong role",
         lambda b: _statement(b, "QuotaTableUsers")["Condition"]["ArnEquals"].update(

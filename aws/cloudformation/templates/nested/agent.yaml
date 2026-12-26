@@ -280,6 +280,8 @@ Resources:
                 Effect: Allow
                 Action: lambda:InvokeFunction
                 Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:fnc-${StrippedRegion}-${Context}-${Descriptor}-calc-tool-${EnvironmentType}"
+              # The service calls the key with this role, without kms:ViaService, and names the gateway in the
+              # gatewayId context (bounded by the key policy).
               - Sid: UseKeyForGateway
                 Effect: Allow
                 Action:
@@ -288,7 +290,7 @@ Resources:
                   - kms:DescribeKey
                 Resource: !Ref KmsKeyArn
                 Condition:
-                  StringEquals:
+                  StringEqualsIfExists:
                     kms:ViaService: !Sub "bedrock-agentcore.${AWS::Region}.amazonaws.com"
               - Sid: GrantKeyToGateway
                 Effect: Allow
@@ -296,8 +298,9 @@ Resources:
                 Resource: !Ref KmsKeyArn
                 Condition:
                   StringEquals:
-                    kms:ViaService: !Sub "bedrock-agentcore.${AWS::Region}.amazonaws.com"
                     kms:GrantConstraintType: EncryptionContextSubset
+                  StringEqualsIfExists:
+                    kms:ViaService: !Sub "bedrock-agentcore.${AWS::Region}.amazonaws.com"
                   # CreateGrant requires Operations, so ForAllValues cannot match an empty set.
                   ForAllValues:StringEquals:
                     kms:GrantOperations: [Decrypt, GenerateDataKey]
