@@ -18,6 +18,7 @@ if not logger.handlers:
     _h = logging.StreamHandler()
     logger.addHandler(_h)
 logger.setLevel(logging.INFO)
+logger.propagate = False  # the runtime root handler would copy each line
 
 NAMESPACE = "OECalc/NL"
 

@@ -77,6 +77,8 @@ POLICY_MAP_KEY = "prodStackPolicies"
 ROOT_POLICY_KEY = "root"
 NESTED_POLICY_STACKS = ("SecurityStack", "ApiStack")
 STACK_TYPE = "AWS::CloudFormation::Stack"
+# The prod policies name resources that dev creates under another logical id; only the rehearsal maps them.
+DEV_LOGICAL_IDS = {"KeyProd": "KeyDev", "KeyAliasProd": "KeyAliasDev"}
 ALLOW_ALL_POLICY = json.dumps(
     {"Statement": [{"Effect": "Allow", "Action": "Update:*", "Principal": "*", "Resource": "*"}]}
 )
@@ -287,6 +289,13 @@ def _read_policy(aws_root: Path, file_name: str) -> str:
         raise ScriptError(f"cannot read the stack policy file: {type(exc).__name__}") from exc
 
 
+def _for_dev(policy: str) -> str:
+    """The prod policy with the dev logical ids, in memory; any other id is left for CloudFormation to judge."""
+    for prod_id, dev_id in DEV_LOGICAL_IDS.items():
+        policy = policy.replace(f'"LogicalResourceId/{prod_id}"', f'"LogicalResourceId/{dev_id}"')
+    return policy
+
+
 def _same_json(left: str, right: str, label: str) -> bool:
     try:
         return bool(json.loads(left) == json.loads(right))
@@ -360,7 +369,7 @@ def check_nested_policy(env: str, *, factory: ClientFactory, emit: Emit, aws_roo
         raise ScriptError("the nested policy rehearsal only runs on dev")
     target = _target(env, aws_root)
     files = _policy_files(aws_root)
-    policies = {logical: _read_policy(aws_root, files[logical]) for logical in NESTED_POLICY_STACKS}
+    policies = {logical: _for_dev(_read_policy(aws_root, files[logical])) for logical in NESTED_POLICY_STACKS}
     cfn = factory("cloudformation", target.region)
     if stack_status(cfn, target.stack_name) is None:
         raise ScriptError("the dev root stack was not found: deploy dev first")

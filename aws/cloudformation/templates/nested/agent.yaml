@@ -497,6 +497,10 @@ Resources:
           LifecycleConfiguration:
             IdleRuntimeSessionTimeout: 60
             MaxLifetime: 300
+      # The runtime telemetry turns model content capture on only when this variable is unset: "false" keeps the
+      # prompts and answers out of the harness log group, while the traces and metrics stay.
+      EnvironmentVariables:
+        OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: "false"
       Memory:
         Disabled: {}
       # No tools are declared: the allow list holds only an inert name, so it names no built-in tool.

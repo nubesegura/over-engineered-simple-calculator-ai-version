@@ -464,9 +464,11 @@ def harness_violations(template: Template) -> list[str]:
             problems.append(f"Harness: {key} is not {expected}")
     if properties.get("MaxTokens") != {"Ref": "HarnessMaxTokensPerInvocation"}:
         problems.append("Harness: MaxTokens is not the per-invocation parameter")
-    for key in ("Tools", "Skills", "Hooks", "EnvironmentVariables", "AuthorizerConfiguration", "EnvironmentArtifact"):
+    for key in ("Tools", "Skills", "Hooks", "AuthorizerConfiguration", "EnvironmentArtifact"):
         if key in properties:
             problems.append(f"Harness: sets {key}")
+    if properties.get("EnvironmentVariables") != {"OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": "false"}:
+        problems.append("Harness: model content capture is not turned off, or other variables are set")
     if properties.get("Memory") != {"Disabled": {}}:
         problems.append("Harness: memory is not explicitly disabled")
     allowed_tools = properties.get("AllowedTools")
@@ -1210,9 +1212,9 @@ DEFECTS: list[tuple[str, str, Change, str]] = [
     ),
     (
         "harness",
-        "environment variables",
-        lambda t: _harness(t).update({"EnvironmentVariables": {"A": "b"}}),
-        "sets EnvironmentVariables",
+        "model content capture left on",
+        lambda t: _harness(t).pop("EnvironmentVariables"),
+        "model content capture is not turned off",
     ),
     (
         "harness_role",

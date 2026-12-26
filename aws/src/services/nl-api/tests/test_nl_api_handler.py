@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -460,6 +461,25 @@ def test_log_lines_are_valid_json_and_carry_the_request_id(
     assert all(e["request_id"] == "req-test-12345" for e in entries)
     assert entries[0]["body_snippet"].count('\\"') == 2
     assert (entries[1]["result"], entries[1]["sub"], entries[1]["status_code"]) == ("5", SUB, 200)
+
+
+def test_each_line_is_written_once_when_the_runtime_has_a_root_handler(
+    quota: MagicMock, harness: MagicMock, tool: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Lambda runtime adds a root handler: it must not write a second copy of our lines."""
+    root_records: list[logging.LogRecord] = []
+    runtime_handler = logging.Handler()
+    monkeypatch.setattr(runtime_handler, "emit", root_records.append)
+    buffer, _ = capture_log_lines("nl_api.handler")
+    metrics_buffer, _ = capture_log_lines("nl_api.metrics")
+    logging.getLogger().addHandler(runtime_handler)
+    try:
+        _call(_event(), quota, harness, tool)
+    finally:
+        logging.getLogger().removeHandler(runtime_handler)
+    assert buffer.getvalue().count("Request received") == 1
+    assert '"_aws"' in metrics_buffer.getvalue()
+    assert [r.name for r in root_records if r.name in ("nl_api.handler", "nl_api.metrics")] == []
 
 
 def test_request_id_is_bound_for_the_invocation_and_cleared_after(

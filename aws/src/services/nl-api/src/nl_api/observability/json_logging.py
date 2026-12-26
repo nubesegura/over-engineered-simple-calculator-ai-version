@@ -71,3 +71,5 @@ def configure_json_logger(logger: logging.Logger) -> None:
         handler.setFormatter(JsonFormatter())
         logger.addHandler(handler)
     logger.setLevel(logging.INFO)
+    # The Lambda runtime has its own root handler, which would write every line a second time.
+    logger.propagate = False

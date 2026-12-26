@@ -155,6 +155,7 @@ def test_prod_update_sets_protection_and_the_three_policies_on_the_real_stack_na
     w.deploy("prod")
     root = "stk-useast2-oecalc-ai-prod"
     assert (w.cfn.protected, w.cfn.set_calls) == (True, [root, NESTED["SecurityStack"], NESTED["ApiStack"]])
+    assert "LogicalResourceId/KeyProd" in w.cfn.policies[NESTED["SecurityStack"]]
 
 
 def test_a_policy_that_reads_back_different_stops_the_hardening(tmp_path: Path, aws_tree: Path) -> None:
@@ -226,6 +227,31 @@ def test_the_rehearsal_sets_the_policies_and_restores_allow_all(tmp_path: Path, 
     cfn_deploy.check_nested_policy("dev", factory=w.factory, emit=w.out, aws_root=aws_tree)
     final = {name: json.loads(w.cfn.policies[arn]) for name, arn in NESTED.items()}
     assert final == {name: json.loads(cfn_deploy.ALLOW_ALL_POLICY) for name in NESTED}
+
+
+def test_the_rehearsal_sends_the_dev_logical_ids_and_leaves_any_other(
+    tmp_path: Path, aws_tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w = world(tmp_path, aws_tree, "UPDATE_COMPLETE")
+    file = aws_tree / "cloudformation" / "templates" / "stack-policy-security-prod.json"
+    file.write_text(
+        file.read_text(encoding="utf-8").replace(
+            '"LogicalResourceId/KeyProd",', '"LogicalResourceId/KeyProd", "LogicalResourceId/Other",'
+        ),
+        encoding="utf-8",
+    )
+    sent: list[str] = []
+    record = w.cfn.set_stack_policy
+
+    def spy(**kwargs: Any) -> dict[str, Any]:
+        sent.append(kwargs["StackPolicyBody"])
+        return record(**kwargs)
+
+    monkeypatch.setattr(w.cfn, "set_stack_policy", spy)
+    cfn_deploy.check_nested_policy("dev", factory=w.factory, emit=w.out, aws_root=aws_tree)
+    assert json.loads(sent[0])["Statement"][1]["Resource"] == [
+        f"LogicalResourceId/{name}" for name in ("KeyDev", "Other", "KeyAliasDev")
+    ]
 
 
 def test_the_rehearsal_restores_allow_all_even_when_a_policy_differs(tmp_path: Path, aws_tree: Path) -> None:
