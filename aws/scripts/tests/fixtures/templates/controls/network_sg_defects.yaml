@@ -1,0 +1,57 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Planted defect, security groups with ingress from anywhere, internet egress and all-protocol rules
+Resources:
+  ApiSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: api
+      GroupDescription: Api function group that allows SSH from anywhere
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+      SecurityGroupEgress:
+        - Description: HTTPS to the internet
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+  HarnessSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "sgp-${StrippedRegion}-${Context}-${Descriptor}-harness-${EnvironmentType}"
+      GroupDescription: Harness group that reaches the whole internet
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - Description: HTTPS to the internet
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - Description: Everything to the internet
+          IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0
+  ToolSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "sgp-${StrippedRegion}-${Context}-${Descriptor}-tool-fnc-${EnvironmentType}"
+      GroupDescription: Tool group with HTTPS egress to the internet
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - Description: HTTPS to the internet
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "sgp-${StrippedRegion}-${Context}-${Descriptor}-vpce-${EnvironmentType}"
+      GroupDescription: Endpoint group open to everything from everywhere
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - Description: Everything from anywhere
+          IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0

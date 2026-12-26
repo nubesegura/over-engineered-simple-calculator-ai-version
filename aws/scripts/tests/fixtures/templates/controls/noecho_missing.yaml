@@ -1,0 +1,12 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Planted defect, the support address and a token parameter without NoEcho
+Parameters:
+  SupportEmail:
+    Type: String
+    Default: ""
+  ApiToken:
+    Type: String
+    Default: ""
+Resources:
+  Topic:
+    Type: AWS::SNS::Topic

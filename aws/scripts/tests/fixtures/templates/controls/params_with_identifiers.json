@@ -1,0 +1,10 @@
+{
+  "Parameters": {
+    "CertificateArn": "arn:aws:acm:us-east-2:123456789012:certificate/example",
+    "SupportEmail": "someone@example.org",
+    "ApiDomainName": "ai.web.example.com",
+    "AccountId": "123456789012",
+    "S3PrefixListId": "pl-0123abcd"
+  },
+  "Tags": {}
+}

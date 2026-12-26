@@ -1,0 +1,9 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::LanguageExtensions
+Description: Planted defect, a loop and the language extensions transform
+Resources:
+  Fn::ForEach::Topics:
+    - Name
+    - [a, b]
+    - Topic${Name}:
+        Type: AWS::SNS::Topic

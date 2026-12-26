@@ -1,0 +1,23 @@
+[importlinter]
+root_package = calculator_core
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = Hexagonal layers: adapters -> application -> ports -> domain
+type = layers
+layers =
+    calculator_core.adapters
+    calculator_core.application
+    calculator_core.ports
+    calculator_core.domain
+
+[importlinter:contract:core_is_pure]
+name = Domain, ports and application must not depend on infrastructure libraries
+type = forbidden
+source_modules =
+    calculator_core.domain
+    calculator_core.ports
+    calculator_core.application
+forbidden_modules =
+    boto3
+    botocore

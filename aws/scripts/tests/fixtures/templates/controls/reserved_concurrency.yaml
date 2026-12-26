@@ -1,0 +1,15 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Planted defect, reserved concurrency as a parameter and as a function property
+Parameters:
+  LambdaReservedConcurrency:
+    Type: Number
+    Default: 5
+Resources:
+  Function:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.handler
+      Runtime: python3.14
+      CodeUri: src/
+      ReservedConcurrentExecutions: !Ref LambdaReservedConcurrency

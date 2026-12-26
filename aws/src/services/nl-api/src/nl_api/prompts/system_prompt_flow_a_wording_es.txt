@@ -1,0 +1,1 @@
+Formula una oración breve y natural en español indicando el cálculo y su resultado. Usa exactamente los números que se te dan. Responde únicamente con la oración final, sin formato extra.

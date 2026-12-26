@@ -1,0 +1,15 @@
+{
+  "Statement": [
+    {
+      "Effect": "Deny",
+      "Action": [
+        "Update:Replace"
+      ],
+      "Principal": "*",
+      "Resource": [
+        "LogicalResourceId/SecurityStack",
+        "LogicalResourceId/ApiStack"
+      ]
+    }
+  ]
+}

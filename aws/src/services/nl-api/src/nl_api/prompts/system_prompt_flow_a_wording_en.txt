@@ -1,0 +1,1 @@
+Formulate a brief and natural sentence in English stating the calculation and its result. Use exactly the numbers you are given. Respond strictly with the final sentence only.

@@ -1,0 +1,85 @@
+name: CI
+
+# Top-level CI workflow: repository governance, workflow lint, docs checks and the cloud quality gates.
+# Runs on pull requests to develop and main and is called by the deploy workflows as their gate, so a push to
+# develop or main is checked through its deploy caller and each gate runs once per event.
+# Every job only sets up its tools and calls `bash scripts/ci_local.sh <job>`: the commands live in that script, which
+# the local run uses too. Tool versions are pinned in scripts/ci/versions.env.
+# Optional switch: the repository variable RUN_CI_ON_GITHUB set to `false` skips these jobs; any other value or unset runs them.
+# A run called from a manual (workflow_dispatch) deploy ignores the switch: github.event_name is the caller's event.
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A direct pull request run shares one group per ref, so a newer push to the PR cancels the older
+# run. Every other run (push, or a call through workflow_call, where github.workflow is the name of
+# the caller) gets its own group from the run id: it never waits for, never replaces and is never
+# cancelled by another run, so no pending push or deploy run is dropped. The literal workflow name
+# below must follow a rename of this file's `name:`; if it does not, PR runs simply stop cancelling.
+concurrency:
+  group: ${{ github.workflow == 'CI' && github.event_name == 'pull_request' && format('ci-pr-{0}', github.ref) || format('ci-run-{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  governance:
+    name: Repository Governance & DLP
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Governance checks
+        run: bash scripts/ci_local.sh governance
+
+  actionlint:
+    name: Workflows (actionlint with shellcheck)
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # The release is pinned in scripts/ci/versions.env and its tarball is checked against the literal SHA-256 there
+      # before use. shellcheck is preinstalled on the runner and actionlint runs it on every `run:` block.
+      - name: actionlint
+        run: bash scripts/ci_local.sh actionlint
+
+  docs:
+    name: Docs (diagram builders, lint, tests)
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Tools
+        uses: ./.github/actions/setup-iac
+
+      - name: Docs checks
+        run: bash scripts/ci_local.sh docs
+
+  aws-ci:
+    name: AWS Quality Gate
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/aws-ci.yml
+
+  azure-ci:
+    name: Azure Quality Gate
+    if: vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/azure-ci.yml

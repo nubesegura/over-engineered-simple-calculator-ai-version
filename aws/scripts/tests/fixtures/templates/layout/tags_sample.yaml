@@ -1,0 +1,16 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Sample that holds every short-form tag the loader must expand
+Parameters:
+  Name:
+    Type: String
+Conditions:
+  IsProd: !Equals [!Ref Name, prod]
+Resources:
+  Sample:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "sns-${Name}"
+      DisplayName: !GetAtt Other.Outputs.Key
+      Tags:
+        - Key: Name
+          Value: !If [IsProd, !Ref Name, !Join ["-", [a, !Select [0, !Split [",", "a,b"]]]]]

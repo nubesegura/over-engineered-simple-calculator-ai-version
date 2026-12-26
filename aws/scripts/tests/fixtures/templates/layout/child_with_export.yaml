@@ -1,0 +1,12 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Planted defect, an export and an import
+Resources:
+  Topic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !ImportValue other-topic-name
+Outputs:
+  TopicArn:
+    Value: !Ref Topic
+    Export:
+      Name: shared-topic-arn

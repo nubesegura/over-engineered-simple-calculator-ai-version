@@ -1,0 +1,65 @@
+{
+  "description": "Stack registry of this repository: one root stack per environment with the nested stacks security, network, scheduler, agent and api (deploy order). Static values live only in parameters/<env>-us-east-2.json. Values between nested stacks are passed as parameters by the root template (no Export/ImportValue).",
+  "repository": "over-engineered-simple-calculator-ai-version",
+  "artifactsBucketParameter": "/addons/org/sam-artifacts/bucket-name",
+  "artifactsPrefixPattern": "{repository}/{env}",
+  "nestedStacks": [
+    {
+      "logicalId": "SecurityStack",
+      "template": "templates/nested/security.yaml"
+    },
+    {
+      "logicalId": "NetworkStack",
+      "template": "templates/nested/network.yaml"
+    },
+    {
+      "logicalId": "SchedulerStack",
+      "template": "templates/nested/scheduler.yaml"
+    },
+    {
+      "logicalId": "AgentStack",
+      "template": "templates/nested/agent.yaml"
+    },
+    {
+      "logicalId": "ApiStack",
+      "template": "templates/nested/api.yaml"
+    }
+  ],
+  "environments": {
+    "dev": {
+      "rootStack": "stk-useast2-oecalc-ai-dev",
+      "region": "us-east-2",
+      "template": "templates/root.yaml",
+      "parameters": "parameters/dev-us-east-2.json"
+    },
+    "prod": {
+      "rootStack": "stk-useast2-oecalc-ai-prod",
+      "region": "us-east-2",
+      "template": "templates/root.yaml",
+      "parameters": "parameters/prod-us-east-2.json"
+    }
+  },
+  "certificateParameter": {
+    "dev": "/oecalc/dev/ai-certificate-arn",
+    "prod": "/oecalc/prod/ai-certificate-arn"
+  },
+  "dnsContractParameters": {
+    "dev": [
+      "/oecalc/dev/api-backends/ai/dns-name",
+      "/oecalc/dev/api-backends/ai/hosted-zone-id"
+    ],
+    "prod": [
+      "/oecalc/prod/api-backends/ai/dns-name",
+      "/oecalc/prod/api-backends/ai/hosted-zone-id"
+    ]
+  },
+  "webAclArnParameter": {
+    "dev": null,
+    "prod": ""
+  },
+  "prodStackPolicies": {
+    "root": "stack-policy-root-prod.json",
+    "SecurityStack": "stack-policy-security-prod.json",
+    "ApiStack": "stack-policy-api-prod.json"
+  }
+}

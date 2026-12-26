@@ -1,0 +1,452 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Over-Engineered Simple Calculator AI backend, root stack: security, network, scheduler, agent and api nested
+  stacks. The root only passes values (as parameters, never exports) and holds the prod invariants as Rules.
+
+# TemplateURL holds local paths on purpose: sam package uploads the children and rewrites them.
+
+Parameters:
+  # ---------------------------------------------------------------------------------------------------------
+  # Naming and tags. Every name is built from these parts, never from literals.
+  # ---------------------------------------------------------------------------------------------------------
+  EnvironmentType:
+    Type: String
+    Description: Environment type (dev or prod); always the last segment of every resource name
+    AllowedValues: [dev, prod]
+
+  Context:
+    Type: String
+    Description: Workload context acronym shared by every resource of the project
+    AllowedPattern: ^[a-z][a-z0-9]{1,15}$
+
+  Descriptor:
+    Type: String
+    Description: Backend descriptor in the resource names (ai)
+    AllowedPattern: ^[a-z][a-z0-9]{0,7}$
+
+  StrippedRegion:
+    Type: String
+    Description: Region without dashes, used in resource names (for example useast2)
+    AllowedPattern: ^[a-z]{2}[a-z0-9]{4,12}$
+
+  PermissionsBoundaryName:
+    Type: String
+    Description: Name of the baseline IAM permissions boundary policy attached to every role
+    AllowedPattern: ^iamp-[a-z0-9]+-baseline-boundary-org$
+
+  DeployRoleName:
+    Type: String
+    Description: Name of the baseline deploy role (creator of the guardrail and the gateway; it uses the environment key)
+    AllowedPattern: ^iamr-[a-z0-9]+-baseline-githubdeploy-org$
+
+  TagTeamOwner:
+    Type: String
+    Description: Value of the team-owner tag (the NAT function applies it to the gateway it creates)
+    MinLength: 1
+
+  TagProjectName:
+    Type: String
+    Description: Value of the project-name tag
+    MinLength: 1
+
+  TagAppName:
+    Type: String
+    Description: Value of the app-name tag
+    MinLength: 1
+
+  TagRepoName:
+    Type: String
+    Description: Value of the repo-name tag (the GitHub repository name)
+    MinLength: 1
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Security, logs
+  # ---------------------------------------------------------------------------------------------------------
+  KmsDeletionWindowDays:
+    Type: Number
+    Description: Pending deletion window of the CMK in days (7 in dev, 30 in prod)
+    MinValue: 7
+    MaxValue: 30
+
+  LogRetentionDays:
+    Type: Number
+    Description: Retention in days of the log groups (14 in dev, 90 in prod)
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653]
+
+  SupportEmail:
+    Type: String
+    Description: Recipient of the alerts topic subscription, supplied at deploy time from an environment secret (empty in dev means no subscription)
+    NoEcho: true
+    Default: ""
+    AllowedPattern: ^$|^[^@\s]+@[^@\s]+\.[^@\s]+$
+
+  EnableXRay:
+    Type: String
+    Description: Active X-Ray tracing of the functions (prod only)
+    AllowedValues: ["true", "false"]
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Network
+  # ---------------------------------------------------------------------------------------------------------
+  VpcCidr:
+    Type: String
+    Description: CIDR block of the VPC, a /24 (private /26 x 2 and public /27 x 2 are carved from it)
+    AllowedPattern: ^10\.(\d{1,3})\.(\d{1,3})\.0/24$
+
+  EndpointAzCount:
+    Type: String
+    Description: Number of availability zones of the interface endpoints (1 in dev and in prod)
+    AllowedValues: ["1", "2"]
+
+  EnableFlowLogs:
+    Type: String
+    Description: VPC flow log with its role and log group (prod only)
+    AllowedValues: ["true", "false"]
+
+  S3PrefixListId:
+    Type: String
+    Description: Id of the AWS-managed S3 prefix list of the Region, resolved by the deploy script at run time (the harness group reaches S3 only through it)
+    AllowedPattern: ^pl-[0-9a-f]{8,17}$
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Scheduler
+  # ---------------------------------------------------------------------------------------------------------
+  NatScheduleEnabled:
+    Type: String
+    Description: Nightly NAT shutdown (true in dev); false in prod keeps the NAT on 24 hours and disables both schedules
+    AllowedValues: ["true", "false"]
+
+  NatOffSchedule:
+    Type: String
+    Description: EventBridge Scheduler cron expression that removes the NAT gateway
+    AllowedPattern: ^cron\(.+\)$
+
+  NatOnSchedule:
+    Type: String
+    Description: EventBridge Scheduler cron expression that creates the NAT gateway
+    AllowedPattern: ^cron\(.+\)$
+
+  NatTimeZone:
+    Type: String
+    Description: IANA time zone of both NAT schedules
+    AllowedPattern: ^[A-Za-z_]+/[A-Za-z_]+$
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Agent
+  # ---------------------------------------------------------------------------------------------------------
+  ModelId:
+    Type: String
+    Description: Foundation model id of the harness (re-checked in the preflight of each account)
+    AllowedPattern: ^[a-z0-9][a-z0-9.:-]+$
+
+  InferenceProfileId:
+    Type: String
+    Description: Inference profile id (geographic profile) of the model
+    AllowedPattern: ^[a-z0-9][a-z0-9.:-]+$
+
+  HarnessMaxTokensPerCall:
+    Type: Number
+    Description: Maximum output tokens of one model call of the harness
+    MinValue: 16
+    MaxValue: 4096
+
+  HarnessMaxTokensPerInvocation:
+    Type: Number
+    Description: Maximum output tokens of one harness invocation
+    MinValue: 16
+    MaxValue: 8192
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Api
+  # ---------------------------------------------------------------------------------------------------------
+  ApiThrottlingRateLimit:
+    Type: Number
+    Description: Stage throttle, steady-state requests per second on every method
+    MinValue: 1
+
+  ApiThrottlingBurstLimit:
+    Type: Number
+    Description: Stage throttle, burst of requests on every method
+    MinValue: 1
+
+  QuotaBurstLimit:
+    Type: Number
+    Description: Per-user burst limit enforced in the quota table before any model call
+    MinValue: 1
+
+  QuotaDailyLimit:
+    Type: Number
+    Description: Per-user calls per day enforced in the quota table before any model call
+    MinValue: 1
+
+  TablePointInTimeRecovery:
+    Type: String
+    Description: Point-in-time recovery of the quota table (prod only)
+    AllowedValues: ["true", "false"]
+
+  TableDeletionProtection:
+    Type: String
+    Description: Deletion protection of the quota table (prod only; dev must stay destroyable)
+    AllowedValues: ["true", "false"]
+
+  TableContributorInsights:
+    Type: String
+    Description: Contributor Insights on the quota table (prod only)
+    AllowedValues: ["true", "false"]
+
+  CustomDomainEnabled:
+    Type: String
+    Description: Custom domain on the API (the execute-api endpoint is always disabled; prod requires it)
+    AllowedValues: ["true", "false"]
+
+  # Run-time values: supplied by the deploy script from GitHub environment variables and the account, never from
+  # a parameter file.
+  WebOrigin:
+    Type: String
+    Description: Allowed CORS origins of the web page, comma separated https origins (GitHub variable WEB_ORIGIN, never a wildcard)
+    AllowedPattern: ^https://[a-z0-9.-]+(:[0-9]+)?(,https://[a-z0-9.-]+(:[0-9]+)?)*$
+
+  ApiDomainName:
+    Type: String
+    Description: Custom domain name of the API, ai.<web domain>, derived by the deploy script from WEB_ORIGIN
+    Default: ""
+    AllowedPattern: ^$|^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+
+  CertificateArn:
+    Type: String
+    Description: Regional certificate of the custom domain, read by the deploy script from the shared-resources pointer (never in a parameter file)
+    Default: ""
+    AllowedPattern: ^$|^arn:aws:acm:[a-z0-9-]+:[0-9]{12}:certificate/[a-z0-9-]+$
+
+  CognitoUserPoolId:
+    Type: String
+    Description: Id of the webpage Cognito user pool that authorizes the API (supplied at deploy time, not a secret)
+    AllowedPattern: ^[A-Za-z0-9_-]+$
+
+  CognitoAppClientId:
+    Type: String
+    Description: App client id of the pool, audience of the ID token (supplied at deploy time, not a secret)
+    AllowedPattern: ^[A-Za-z0-9]+$
+
+  WebAclArn:
+    Type: String
+    Description: Regional web ACL of the account add-ons, read by the deploy script (prod only); empty when none exists
+    Default: ""
+    AllowedPattern: ^$|^arn:aws:wafv2:us-east-2:[0-9]{12}:regional/webacl/.+$
+
+Rules:
+  AllEnvInvariants:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref WebOrigin, "*"]]
+        AssertDescription: WebOrigin must not be the wildcard
+
+  CustomDomainInputs:
+    RuleCondition: !Equals [!Ref CustomDomainEnabled, "true"]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ApiDomainName, ""]]
+        AssertDescription: ApiDomainName must not be empty when the custom domain is enabled
+      - Assert: !Not [!Equals [!Ref CertificateArn, ""]]
+        AssertDescription: CertificateArn must not be empty when the custom domain is enabled
+
+  ProdInvariants:
+    RuleCondition: !Equals [!Ref EnvironmentType, prod]
+    Assertions:
+      - Assert: !Equals [!Ref CustomDomainEnabled, "true"]
+        AssertDescription: Prod requires CustomDomainEnabled true because the execute-api endpoint is never open
+      - Assert: !Equals [!Ref NatScheduleEnabled, "false"]
+        AssertDescription: Prod requires NatScheduleEnabled false (NAT on 24 hours, schedules disabled)
+      - Assert: !Equals [!Ref EnableFlowLogs, "true"]
+        AssertDescription: Prod requires EnableFlowLogs true
+      - Assert: !Equals [!Ref TableDeletionProtection, "true"]
+        AssertDescription: Prod requires TableDeletionProtection true
+      - Assert: !Equals [!Ref TablePointInTimeRecovery, "true"]
+        AssertDescription: Prod requires TablePointInTimeRecovery true
+      - Assert: !Equals [!Ref TableContributorInsights, "true"]
+        AssertDescription: Prod requires TableContributorInsights true
+      - Assert: !Equals [!Ref EnableXRay, "true"]
+        AssertDescription: Prod requires EnableXRay true
+      - Assert: !Equals [!Ref KmsDeletionWindowDays, "30"]
+        AssertDescription: Prod requires KmsDeletionWindowDays 30
+      - Assert: !Contains [["90", "120", "150", "180", "365", "400", "545", "731", "1096", "1827", "2192", "2557", "2922", "3288", "3653"], !Ref LogRetentionDays]
+        AssertDescription: Prod requires LogRetentionDays of at least 90
+      - Assert: !Not [!Equals [!Ref SupportEmail, ""]]
+        AssertDescription: Prod requires a SupportEmail so the alarm subscription exists
+
+  DevInvariants:
+    RuleCondition: !Equals [!Ref EnvironmentType, dev]
+    Assertions:
+      - Assert: !Equals [!Ref TableDeletionProtection, "false"]
+        AssertDescription: Dev requires TableDeletionProtection false so the stack can be destroyed
+      - Assert: !Equals [!Ref EnableFlowLogs, "false"]
+        AssertDescription: Dev runs without flow logs
+      - Assert: !Equals [!Ref WebAclArn, ""]
+        AssertDescription: Dev runs without a web ACL
+
+Resources:
+  SecurityStack:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TemplateURL: nested/security.yaml
+      Parameters:
+        EnvironmentType: !Ref EnvironmentType
+        Context: !Ref Context
+        Descriptor: !Ref Descriptor
+        StrippedRegion: !Ref StrippedRegion
+        DeployRoleName: !Ref DeployRoleName
+        KmsDeletionWindowDays: !Ref KmsDeletionWindowDays
+        SupportEmail: !Ref SupportEmail
+
+  NetworkStack:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TemplateURL: nested/network.yaml
+      Parameters:
+        EnvironmentType: !Ref EnvironmentType
+        Context: !Ref Context
+        Descriptor: !Ref Descriptor
+        StrippedRegion: !Ref StrippedRegion
+        PermissionsBoundaryName: !Ref PermissionsBoundaryName
+        VpcCidr: !Ref VpcCidr
+        EndpointAzCount: !Ref EndpointAzCount
+        EnableFlowLogs: !Ref EnableFlowLogs
+        S3PrefixListId: !Ref S3PrefixListId
+        LogRetentionDays: !Ref LogRetentionDays
+        KmsKeyArn: !GetAtt SecurityStack.Outputs.KmsKeyArn
+
+  SchedulerStack:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TemplateURL: nested/scheduler.yaml
+      Parameters:
+        EnvironmentType: !Ref EnvironmentType
+        Context: !Ref Context
+        Descriptor: !Ref Descriptor
+        StrippedRegion: !Ref StrippedRegion
+        PermissionsBoundaryName: !Ref PermissionsBoundaryName
+        TagTeamOwner: !Ref TagTeamOwner
+        TagProjectName: !Ref TagProjectName
+        TagAppName: !Ref TagAppName
+        TagRepoName: !Ref TagRepoName
+        LogRetentionDays: !Ref LogRetentionDays
+        EnableXRay: !Ref EnableXRay
+        NatScheduleEnabled: !Ref NatScheduleEnabled
+        NatOffSchedule: !Ref NatOffSchedule
+        NatOnSchedule: !Ref NatOnSchedule
+        NatTimeZone: !Ref NatTimeZone
+        KmsKeyArn: !GetAtt SecurityStack.Outputs.KmsKeyArn
+        AlertTopicArn: !GetAtt SecurityStack.Outputs.AlertTopicArn
+        DeadLetterQueueArn: !GetAtt SecurityStack.Outputs.DeadLetterQueueArn
+        DeadLetterQueueName: !GetAtt SecurityStack.Outputs.DeadLetterQueueName
+        NatPublicSubnetId: !GetAtt NetworkStack.Outputs.NatPublicSubnetId
+        PrivateRouteTableId: !GetAtt NetworkStack.Outputs.PrivateRouteTableId
+        NatEipAllocationId: !GetAtt NetworkStack.Outputs.NatEipAllocationId
+
+  AgentStack:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TemplateURL: nested/agent.yaml
+      Parameters:
+        EnvironmentType: !Ref EnvironmentType
+        Context: !Ref Context
+        Descriptor: !Ref Descriptor
+        StrippedRegion: !Ref StrippedRegion
+        PermissionsBoundaryName: !Ref PermissionsBoundaryName
+        LogRetentionDays: !Ref LogRetentionDays
+        EnableXRay: !Ref EnableXRay
+        ModelId: !Ref ModelId
+        InferenceProfileId: !Ref InferenceProfileId
+        HarnessMaxTokensPerCall: !Ref HarnessMaxTokensPerCall
+        HarnessMaxTokensPerInvocation: !Ref HarnessMaxTokensPerInvocation
+        KmsKeyArn: !GetAtt SecurityStack.Outputs.KmsKeyArn
+        AlertTopicArn: !GetAtt SecurityStack.Outputs.AlertTopicArn
+        PrivateSubnetIds: !GetAtt NetworkStack.Outputs.PrivateSubnetIds
+        HarnessSecurityGroupId: !GetAtt NetworkStack.Outputs.HarnessSecurityGroupId
+        ToolSecurityGroupId: !GetAtt NetworkStack.Outputs.ToolSecurityGroupId
+
+  ApiStack:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TemplateURL: nested/api.yaml
+      Parameters:
+        EnvironmentType: !Ref EnvironmentType
+        Context: !Ref Context
+        Descriptor: !Ref Descriptor
+        StrippedRegion: !Ref StrippedRegion
+        PermissionsBoundaryName: !Ref PermissionsBoundaryName
+        LogRetentionDays: !Ref LogRetentionDays
+        EnableXRay: !Ref EnableXRay
+        ApiThrottlingRateLimit: !Ref ApiThrottlingRateLimit
+        ApiThrottlingBurstLimit: !Ref ApiThrottlingBurstLimit
+        QuotaBurstLimit: !Ref QuotaBurstLimit
+        QuotaDailyLimit: !Ref QuotaDailyLimit
+        TablePointInTimeRecovery: !Ref TablePointInTimeRecovery
+        TableDeletionProtection: !Ref TableDeletionProtection
+        TableContributorInsights: !Ref TableContributorInsights
+        CustomDomainEnabled: !Ref CustomDomainEnabled
+        WebOrigin: !Ref WebOrigin
+        ApiDomainName: !Ref ApiDomainName
+        CertificateArn: !Ref CertificateArn
+        CognitoUserPoolId: !Ref CognitoUserPoolId
+        CognitoAppClientId: !Ref CognitoAppClientId
+        WebAclArn: !Ref WebAclArn
+        KmsKeyArn: !GetAtt SecurityStack.Outputs.KmsKeyArn
+        AlertTopicArn: !GetAtt SecurityStack.Outputs.AlertTopicArn
+        PrivateSubnetIds: !GetAtt NetworkStack.Outputs.PrivateSubnetIds
+        ApiSecurityGroupId: !GetAtt NetworkStack.Outputs.ApiSecurityGroupId
+        HarnessArn: !GetAtt AgentStack.Outputs.HarnessArn
+        HarnessEndpointArn: !GetAtt AgentStack.Outputs.HarnessEndpointArn
+        GuardrailId: !GetAtt AgentStack.Outputs.GuardrailId
+        GuardrailArn: !GetAtt AgentStack.Outputs.GuardrailArn
+        GuardrailVersion: !GetAtt AgentStack.Outputs.GuardrailVersion
+        GatewayUrl: !GetAtt AgentStack.Outputs.GatewayUrl
+
+Outputs:
+  ApiBaseUrl:
+    Description: Base URL of the API on the custom domain
+    Value: !GetAtt ApiStack.Outputs.ApiBaseUrl
+
+  ApiRegionalDomainName:
+    Description: Regional endpoint name of the API custom domain (smoke test target)
+    Value: !GetAtt ApiStack.Outputs.ApiRegionalDomainName
+
+  ApiId:
+    Description: Id of the REST API
+    Value: !GetAtt ApiStack.Outputs.ApiId
+
+  KmsKeyArn:
+    Description: ARN of the environment key
+    Value: !GetAtt SecurityStack.Outputs.KmsKeyArn
+
+  AlertTopicArn:
+    Description: ARN of the alerts topic
+    Value: !GetAtt SecurityStack.Outputs.AlertTopicArn
+
+  VpcId:
+    Description: Id of the VPC
+    Value: !GetAtt NetworkStack.Outputs.VpcId
+
+  DefaultSecurityGroupId:
+    Description: Default security group of the VPC (locked by a deploy step)
+    Value: !GetAtt NetworkStack.Outputs.DefaultSecurityGroupId
+
+  NatFunctionName:
+    Description: Name of the NAT function (the deploy NAT step invokes it)
+    Value: !GetAtt SchedulerStack.Outputs.NatFunctionName
+
+  HarnessArn:
+    Description: ARN of the harness
+    Value: !GetAtt AgentStack.Outputs.HarnessArn
+
+  GatewayArn:
+    Description: ARN of the gateway
+    Value: !GetAtt AgentStack.Outputs.GatewayArn

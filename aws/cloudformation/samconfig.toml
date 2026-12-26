@@ -1,0 +1,39 @@
+# SAM CLI configuration (CloudFormation path). One section per environment, same keys.
+# The pipeline runs `sam build` and `sam package` on templates/root.yaml; parameters and tags come from
+# parameters/<env>-us-east-2.json and the stack registry templates/stacks.json, never from here.
+# There is no deploy section: every deployment is a guarded change set created by the deploy script.
+#
+# Artifacts bucket: the shared add-ons bucket. Its name holds the account id, so it is not written here:
+# the deploy script reads it at run time from the SSM name in stacks.json (artifactsBucketParameter) and
+# passes it to `sam package`. A missing parameter or bucket stops the deploy. resolve_s3 is never used.
+version = 0.1
+
+[dev.global.parameters]
+region = "us-east-2"
+
+[dev.build.parameters]
+template_file = "templates/root.yaml"
+cached = false
+parallel = false
+
+[dev.validate.parameters]
+template_file = "templates/root.yaml"
+lint = true
+
+[dev.package.parameters]
+s3_prefix = "over-engineered-simple-calculator-ai-version/dev"
+
+[prod.global.parameters]
+region = "us-east-2"
+
+[prod.build.parameters]
+template_file = "templates/root.yaml"
+cached = false
+parallel = false
+
+[prod.validate.parameters]
+template_file = "templates/root.yaml"
+lint = true
+
+[prod.package.parameters]
+s3_prefix = "over-engineered-simple-calculator-ai-version/prod"

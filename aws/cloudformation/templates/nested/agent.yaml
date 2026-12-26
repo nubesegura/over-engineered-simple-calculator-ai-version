@@ -1,0 +1,566 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Agent nested stack of the root: Bedrock guardrail with its stack-managed version, the calculation tool function
+  (no URL, no trigger), the AgentCore gateway with its Lambda target and resource policy, and the AgentCore harness
+  with its live endpoint. Every ARN is built with Sub from deterministic names; GetAtt is used only for values that
+  AWS generates (ids, version, URL).
+
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment type (dev or prod); always the last segment of every resource name
+    AllowedValues: [dev, prod]
+
+  Context:
+    Type: String
+    Description: Workload context acronym shared by every resource of the project
+    AllowedPattern: ^[a-z][a-z0-9]{1,15}$
+
+  Descriptor:
+    Type: String
+    Description: Backend descriptor in the resource names (ai)
+    AllowedPattern: ^[a-z][a-z0-9]{0,7}$
+
+  StrippedRegion:
+    Type: String
+    Description: Region without dashes, used in resource names (for example useast2)
+    AllowedPattern: ^[a-z]{2}[a-z0-9]{4,12}$
+
+  PermissionsBoundaryName:
+    Type: String
+    Description: Name of the baseline IAM permissions boundary policy attached to every role
+    AllowedPattern: ^iamp-[a-z0-9]+-baseline-boundary-org$
+
+  LogRetentionDays:
+    Type: Number
+    Description: Retention in days of the log groups (14 in dev, 90 in prod)
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653]
+
+  EnableXRay:
+    Type: String
+    Description: Active X-Ray tracing of the tool function (prod only)
+    AllowedValues: ["true", "false"]
+
+  ModelId:
+    Type: String
+    Description: Foundation model id behind the inference profile (IAM scope in the Regions of the profile)
+    AllowedPattern: ^[a-z0-9][a-z0-9.:-]+$
+
+  InferenceProfileId:
+    Type: String
+    Description: Inference profile id (geographic profile) the harness calls
+    AllowedPattern: ^[a-z0-9][a-z0-9.:-]+$
+
+  HarnessMaxTokensPerCall:
+    Type: Number
+    Description: Maximum output tokens of one model call of the harness
+    MinValue: 16
+    MaxValue: 4096
+
+  HarnessMaxTokensPerInvocation:
+    Type: Number
+    Description: Maximum output tokens of one harness invocation
+    MinValue: 16
+    MaxValue: 8192
+
+  KmsKeyArn:
+    Type: String
+    Description: ARN of the customer managed key of the environment (guardrail, gateway, log groups)
+    AllowedPattern: ^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-z0-9-]+$
+
+  AlertTopicArn:
+    Type: String
+    Description: ARN of the alerts topic notified by the tool alarm
+    AllowedPattern: ^arn:aws:sns:[a-z0-9-]+:[0-9]{12}:.+$
+
+  PrivateSubnetIds:
+    Type: String
+    Description: Private subnet ids, comma separated (zone a first); tool function and harness network interfaces
+    AllowedPattern: ^subnet-[0-9a-z]+(,subnet-[0-9a-z]+)*$
+
+  HarnessSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Security group of the harness (egress 443 only to the endpoint group and the S3 prefix list)
+
+  ToolSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Security group of the tool function (no ingress, no egress)
+
+Conditions:
+  IsTracingEnabled: !Equals [!Ref EnableXRay, "true"]
+
+Resources:
+  # ---------------------------------------------------------------------------------------------------------
+  # Guardrail. The version is a stack resource: AWS::Bedrock::GuardrailVersion is immutable (Description and
+  # GuardrailIdentifier are create-only). After ANY change to Guardrail, rename the logical id of the version
+  # (GuardrailVersion -> GuardrailVersionV2) and update its Description, so a new version is created and the
+  # harness and the outputs follow it; the old version is removed by the paired removal the change-set guard allows.
+  # The harness applies the guardrail on every model call through the model's guardrailConfig (additional
+  # parameters set here by the template); the code calls ApplyGuardrail for the input and the output as well.
+  # ---------------------------------------------------------------------------------------------------------
+  Guardrail:
+    Type: AWS::Bedrock::Guardrail
+    Properties:
+      Name: !Sub "bdrg-${StrippedRegion}-${Context}-${Descriptor}-${EnvironmentType}"
+      Description: Content filters, prompt attack filter and personal data blocking of the calculator
+      BlockedInputMessaging: The supplied input violates the content policies and therefore will not be processed.
+      BlockedOutputsMessaging: The supplied output violates the content policies and therefore will not be returned.
+      KmsKeyArn: !Ref KmsKeyArn
+      ContentPolicyConfig:
+        FiltersConfig:
+          - Type: SEXUAL
+            InputStrength: HIGH
+            OutputStrength: HIGH
+          - Type: VIOLENCE
+            InputStrength: HIGH
+            OutputStrength: HIGH
+          - Type: HATE
+            InputStrength: HIGH
+            OutputStrength: HIGH
+          - Type: INSULTS
+            InputStrength: HIGH
+            OutputStrength: HIGH
+          - Type: MISCONDUCT
+            InputStrength: HIGH
+            OutputStrength: HIGH
+          - Type: PROMPT_ATTACK
+            InputStrength: HIGH
+            OutputStrength: NONE
+      SensitiveInformationPolicyConfig:
+        PiiEntitiesConfig:
+          - Type: EMAIL
+            Action: BLOCK
+          - Type: PHONE
+            Action: BLOCK
+          - Type: NAME
+            Action: BLOCK
+          - Type: ADDRESS
+            Action: BLOCK
+          - Type: CREDIT_DEBIT_CARD_NUMBER
+            Action: BLOCK
+
+  GuardrailVersion:
+    Type: AWS::Bedrock::GuardrailVersion
+    Properties:
+      GuardrailIdentifier: !GetAtt Guardrail.GuardrailId
+      Description: Version 1 of the calculator guardrail
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Calculation tool: invoked only by the gateway role. No function URL, no event source, no resource-based
+  # permission, no reserved concurrency. Network interfaces in the private subnets, no egress.
+  # ---------------------------------------------------------------------------------------------------------
+  CalcToolLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/fnc-${StrippedRegion}-${Context}-${Descriptor}-calc-tool-${EnvironmentType}"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref KmsKeyArn
+
+  CalcToolRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "iamr-${StrippedRegion}-${Context}-${Descriptor}-calc-tool-${EnvironmentType}"
+      Description: !Sub "Execution role of the calculation tool function (${EnvironmentType})"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-${Descriptor}-calc-tool-${EnvironmentType}"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fnc-${StrippedRegion}-${Context}-${Descriptor}-calc-tool-${EnvironmentType}:*"
+              # The network interface actions of a function in a VPC have no resource-level scope.
+              - Sid: ManageNetworkInterfaces
+                Effect: Allow
+                Action:
+                  - ec2:CreateNetworkInterface
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DeleteNetworkInterface
+                  - ec2:AssignPrivateIpAddresses
+                  - ec2:UnassignPrivateIpAddresses
+                Resource: "*"
+              - !If
+                - IsTracingEnabled
+                - Sid: WriteTraces
+                  Effect: Allow
+                  Action:
+                    - xray:PutTraceSegments
+                    - xray:PutTelemetryRecords
+                  Resource: "*"
+                - !Ref AWS::NoValue
+
+  CalcToolFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: CalcToolRole
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-${Descriptor}-calc-tool-${EnvironmentType}"
+      Description: Deterministic calculation tool called by the AgentCore gateway
+      Runtime: python3.14
+      Architectures: [arm64]
+      Handler: calc_tool.handler.lambda_handler
+      CodeUri: ../../../.build/lambdas/calc-tool
+      MemorySize: 128
+      Timeout: 5
+      Role: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-calc-tool-${EnvironmentType}"
+      Tracing: !If [IsTracingEnabled, Active, PassThrough]
+      LoggingConfig:
+        LogGroup: !Ref CalcToolLogGroup
+        LogFormat: JSON
+      VpcConfig:
+        SubnetIds: !Split [",", !Ref PrivateSubnetIds]
+        SecurityGroupIds:
+          - !Ref ToolSecurityGroupId
+
+  ToolErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-${Descriptor}-tool-errors-${EnvironmentType}"
+      AlarmDescription: The calculation tool function returned errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CalcToolFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopicArn
+      OKActions:
+        - !Ref AlertTopicArn
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Gateway: IAM authorization, key-encrypted, one Lambda target. Its role may invoke the tool function and
+  # use the key for the gateway only (the key policy bounds the same actions).
+  # ---------------------------------------------------------------------------------------------------------
+  GatewayRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "iamr-${StrippedRegion}-${Context}-${Descriptor}-gateway-${EnvironmentType}"
+      Description: !Sub "Service role of the AgentCore gateway (${EnvironmentType})"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/*"
+      Policies:
+        - PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-${Descriptor}-gateway-${EnvironmentType}"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokeToolFunction
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:fnc-${StrippedRegion}-${Context}-${Descriptor}-calc-tool-${EnvironmentType}"
+              - Sid: UseKeyForGateway
+                Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                  - kms:DescribeKey
+                Resource: !Ref KmsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "bedrock-agentcore.${AWS::Region}.amazonaws.com"
+              - Sid: GrantKeyToGateway
+                Effect: Allow
+                Action: kms:CreateGrant
+                Resource: !Ref KmsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "bedrock-agentcore.${AWS::Region}.amazonaws.com"
+                  Bool:
+                    kms:GrantIsForAWSResource: "true"
+
+  Gateway:
+    Type: AWS::BedrockAgentCore::Gateway
+    DependsOn: GatewayRole
+    Properties:
+      Name: !Sub "agcg-${StrippedRegion}-${Context}-${Descriptor}-calc-${EnvironmentType}"
+      Description: Gateway of the deterministic calculation tool
+      ProtocolType: MCP
+      AuthorizerType: AWS_IAM
+      RoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-gateway-${EnvironmentType}"
+      KmsKeyArn: !Ref KmsKeyArn
+
+  GatewayTarget:
+    Type: AWS::BedrockAgentCore::GatewayTarget
+    DependsOn:
+      - CalcToolFunction
+      - GatewayRole
+    Properties:
+      GatewayIdentifier: !GetAtt Gateway.GatewayIdentifier
+      Name: !Sub "agct-${StrippedRegion}-${Context}-${Descriptor}-calc-${EnvironmentType}"
+      Description: Lambda target with the calculate tool
+      CredentialProviderConfigurations:
+        - CredentialProviderType: GATEWAY_IAM_ROLE
+      TargetConfiguration:
+        Mcp:
+          Lambda:
+            LambdaArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:fnc-${StrippedRegion}-${Context}-${Descriptor}-calc-tool-${EnvironmentType}"
+            ToolSchema:
+              InlinePayload:
+                - Name: calculate
+                  Description: Exact decimal arithmetic with the operations add, sub, mul and div
+                  InputSchema:
+                    Type: object
+                    Required:
+                      - a
+                      - b
+                      - operation
+                    Properties:
+                      a:
+                        Type: string
+                        Description: First operand as a decimal string
+                      b:
+                        Type: string
+                        Description: Second operand as a decimal string
+                      operation:
+                        Type: string
+                        Description: "Operation: add, sub, mul or div"
+
+  # The api role belongs to the next stack (order agent, then api), so the Allow names the account root narrowed
+  # by aws:PrincipalArn to that single role. In one account an identity policy alone is enough to be allowed, so a
+  # second statement denies InvokeGateway to every other principal (an explicit Deny wins; AWS documents Deny
+  # statements with conditions in AgentCore resource policies). The deploy role is not exempt on purpose.
+  GatewayResourcePolicy:
+    Type: AWS::BedrockAgentCore::ResourcePolicy
+    Properties:
+      ResourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/${Gateway.GatewayIdentifier}"
+      Policy: !Sub |
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "InvokeGatewayOnlyForTheApiRole",
+              "Effect": "Allow",
+              "Principal": {"AWS": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"},
+              "Action": "bedrock-agentcore:InvokeGateway",
+              "Resource": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/${Gateway.GatewayIdentifier}",
+              "Condition": {
+                "ArnEquals": {
+                  "aws:PrincipalArn": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-api-${EnvironmentType}"
+                }
+              }
+            },
+            {
+              "Sid": "DenyInvokeGatewayToEveryoneElse",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "bedrock-agentcore:InvokeGateway",
+              "Resource": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/${Gateway.GatewayIdentifier}",
+              "Condition": {
+                "ArnNotEquals": {
+                  "aws:PrincipalArn": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-api-${EnvironmentType}"
+                }
+              }
+            }
+          ]
+        }
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Harness: model call through the inference profile, no tools, memory off, VPC mode in the private subnets.
+  # Harness limits: 2 iterations, 12 s, temperature 0, tokens per call and per invocation (parameters),
+  # idle 60 s, lifetime 300 s. HarnessName is create-only (replacement) and its underscore form is imposed by AWS.
+  # ---------------------------------------------------------------------------------------------------------
+  HarnessRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "iamr-${StrippedRegion}-${Context}-${Descriptor}-harness-${EnvironmentType}"
+      Description: !Sub "Execution role of the AgentCore harness (${EnvironmentType})"
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn:
+                  - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:harness/*"
+                  - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/*"
+      Policies:
+        - PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-${Descriptor}-harness-${EnvironmentType}"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokeModel
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${InferenceProfileId}"
+                  - !Sub "arn:${AWS::Partition}:bedrock:us-east-1::foundation-model/${ModelId}"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ModelId}"
+                  - !Sub "arn:${AWS::Partition}:bedrock:us-west-2::foundation-model/${ModelId}"
+              - Sid: ApplyGuardrail
+                Effect: Allow
+                Action: bedrock:ApplyGuardrail
+                Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${Guardrail.GuardrailId}"
+              - Sid: DecryptGuardrailThroughBedrock
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Ref KmsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "bedrock.${AWS::Region}.amazonaws.com"
+              - Sid: PullHarnessImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchCheckLayerAvailability
+                Resource: !Sub "arn:${AWS::Partition}:ecr:${AWS::Region}:*:repository/harness-*"
+              # No resource type exists for the authorization token.
+              - Sid: GetRegistryToken
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              # PutMetricData has no resource type; the namespace condition is the scope.
+              - Sid: PublishRuntimeMetrics
+                Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: bedrock-agentcore
+              - Sid: DenyAssumeRole
+                Effect: Deny
+                Action: sts:AssumeRole
+                Resource: "*"
+
+  Harness:
+    Type: AWS::BedrockAgentCore::Harness
+    DependsOn: HarnessRole
+    Properties:
+      HarnessName: !Sub "agch_${StrippedRegion}_${Context}_${Descriptor}_${EnvironmentType}"
+      ExecutionRoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-${StrippedRegion}-${Context}-${Descriptor}-harness-${EnvironmentType}"
+      Model:
+        BedrockModelConfig:
+          ModelId: !Ref InferenceProfileId
+          ApiFormat: converse_stream
+          Temperature: 0
+          MaxTokens: !Ref HarnessMaxTokensPerCall
+          AdditionalParams:
+            guardrailConfig:
+              guardrailIdentifier: !GetAtt Guardrail.GuardrailId
+              guardrailVersion: !GetAtt GuardrailVersion.Version
+      Environment:
+        AgentCoreRuntimeEnvironment:
+          NetworkConfiguration:
+            NetworkMode: VPC
+            NetworkModeConfig:
+              SecurityGroups:
+                - !Ref HarnessSecurityGroupId
+              Subnets: !Split [",", !Ref PrivateSubnetIds]
+          LifecycleConfiguration:
+            IdleRuntimeSessionTimeout: 60
+            MaxLifetime: 300
+      Memory:
+        Disabled: {}
+      # No tools are declared: the allow list holds only an inert name, so it names no built-in tool.
+      AllowedTools:
+        - none
+      MaxIterations: 2
+      MaxTokens: !Ref HarnessMaxTokensPerInvocation
+      TimeoutSeconds: 12
+
+  HarnessEndpoint:
+    Type: AWS::BedrockAgentCore::HarnessEndpoint
+    DependsOn: HarnessLogGroup
+    Properties:
+      HarnessId: !GetAtt Harness.HarnessId
+      EndpointName: live
+      Description: Live endpoint of the harness
+      TargetVersion: !GetAtt Harness.Version
+
+  # The log group name is built from the runtime id of the harness and the endpoint name. The group and
+  # the log permissions come after the harness because the runtime id exists only then (else /runtimes/* would be needed).
+  HarnessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/bedrock-agentcore/runtimes/${Harness.Environment.AgentCoreRuntimeEnvironment.AgentRuntimeId}-live"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref KmsKeyArn
+
+  HarnessLogsPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-${Descriptor}-harness-logs-${EnvironmentType}"
+      Roles:
+        - !Ref HarnessRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: WriteRuntimeLogs
+            Effect: Allow
+            Action:
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+              - logs:DescribeLogStreams
+            Resource:
+              - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/${Harness.Environment.AgentCoreRuntimeEnvironment.AgentRuntimeId}-*"
+              - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/${Harness.Environment.AgentCoreRuntimeEnvironment.AgentRuntimeId}-*:log-stream:*"
+
+Outputs:
+  HarnessArn:
+    Description: ARN of the harness
+    Value: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:harness/${Harness.HarnessId}"
+
+  HarnessEndpointArn:
+    Description: ARN of the live endpoint of the harness (the format of this ARN is not documented, so it is read from the resource)
+    Value: !GetAtt HarnessEndpoint.Arn
+
+  GuardrailId:
+    Description: Id of the guardrail
+    Value: !GetAtt Guardrail.GuardrailId
+
+  GuardrailArn:
+    Description: ARN of the guardrail
+    Value: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${Guardrail.GuardrailId}"
+
+  GuardrailVersion:
+    Description: Version of the guardrail created by this stack
+    Value: !GetAtt GuardrailVersion.Version
+
+  GatewayUrl:
+    Description: URL of the gateway (SigV4)
+    Value: !GetAtt Gateway.GatewayUrl
+
+  GatewayArn:
+    Description: ARN of the gateway
+    Value: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/${Gateway.GatewayIdentifier}"

@@ -1,0 +1,43 @@
+{
+  "Parameters": {
+    "EnvironmentType": "prod",
+    "Context": "oecalc",
+    "Descriptor": "ai",
+    "StrippedRegion": "useast2",
+    "PermissionsBoundaryName": "iamp-useast2-baseline-boundary-org",
+    "DeployRoleName": "iamr-useast2-baseline-githubdeploy-org",
+    "TagTeamOwner": "nube-segura",
+    "TagProjectName": "over-engineered-calculator",
+    "TagAppName": "ai-calculator",
+    "TagRepoName": "over-engineered-simple-calculator-ai-version",
+    "KmsDeletionWindowDays": "30",
+    "LogRetentionDays": "90",
+    "EnableXRay": "true",
+    "VpcCidr": "10.23.0.0/24",
+    "EndpointAzCount": "1",
+    "EnableFlowLogs": "true",
+    "NatScheduleEnabled": "false",
+    "NatOffSchedule": "cron(0 22 * * ? *)",
+    "NatOnSchedule": "cron(0 8 * * ? *)",
+    "NatTimeZone": "America/Panama",
+    "ModelId": "amazon.nova-2-lite-v1:0",
+    "InferenceProfileId": "us.amazon.nova-2-lite-v1:0",
+    "HarnessMaxTokensPerCall": "256",
+    "HarnessMaxTokensPerInvocation": "512",
+    "ApiThrottlingRateLimit": "1",
+    "ApiThrottlingBurstLimit": "2",
+    "QuotaBurstLimit": "3",
+    "QuotaDailyLimit": "100",
+    "TablePointInTimeRecovery": "true",
+    "TableDeletionProtection": "true",
+    "TableContributorInsights": "true",
+    "CustomDomainEnabled": "true"
+  },
+  "Tags": {
+    "team-owner": "nube-segura",
+    "project-name": "over-engineered-calculator",
+    "app-name": "ai-calculator",
+    "repo-name": "over-engineered-simple-calculator-ai-version",
+    "env-type": "prod"
+  }
+}

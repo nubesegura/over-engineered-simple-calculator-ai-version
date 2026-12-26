@@ -1,0 +1,513 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Network nested stack of the root: VPC, two private subnets (workloads, harness ENIs, endpoints) and two public
+  subnets (NAT only) in two zones, internet gateway, route tables, S3 and DynamoDB gateway endpoints with their
+  policies, four interface endpoints (ecr.api, ecr.dkr, bedrock-runtime, logs) in one zone by default, the kept NAT
+  Elastic IP, security groups with rules by reference, and the VPC flow log (prod only). There is no NAT gateway
+  here: the NAT function creates and deletes it and the private default route; a deploy step locks the default
+  security group.
+
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment type (dev or prod); always the last segment of every resource name
+    AllowedValues: [dev, prod]
+
+  Context:
+    Type: String
+    Description: Workload context acronym shared by every resource of the project
+    AllowedPattern: ^[a-z][a-z0-9]{1,15}$
+
+  Descriptor:
+    Type: String
+    Description: Backend descriptor in the resource names (ai)
+    AllowedPattern: ^[a-z][a-z0-9]{0,7}$
+
+  StrippedRegion:
+    Type: String
+    Description: Region without dashes, used in resource names (for example useast2)
+    AllowedPattern: ^[a-z]{2}[a-z0-9]{4,12}$
+
+  PermissionsBoundaryName:
+    Type: String
+    Description: Name of the baseline IAM permissions boundary policy attached to every role
+    AllowedPattern: ^iamp-[a-z0-9]+-baseline-boundary-org$
+
+  VpcCidr:
+    Type: String
+    Description: CIDR block of the VPC, a /24 (two /26 private subnets and two /27 public subnets are carved from it)
+    AllowedPattern: ^10\.(\d{1,3})\.(\d{1,3})\.0/24$
+
+  EndpointAzCount:
+    Type: String
+    Description: Number of availability zones of the interface endpoints (1 in dev and in prod)
+    AllowedValues: ["1", "2"]
+
+  EnableFlowLogs:
+    Type: String
+    Description: Create the VPC flow log with its role and log group (prod only)
+    AllowedValues: ["true", "false"]
+
+  S3PrefixListId:
+    Type: String
+    Description: Id of the AWS-managed S3 prefix list of the Region (the only destination of the harness group besides the endpoints)
+    AllowedPattern: ^pl-[0-9a-f]{8,17}$
+
+  LogRetentionDays:
+    Type: Number
+    Description: Retention in days of the flow log group
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653]
+
+  KmsKeyArn:
+    Type: String
+    Description: ARN of the customer managed key that encrypts the flow log group
+    AllowedPattern: ^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-z0-9-]+$
+
+Conditions:
+  CreateFlowLogs: !Equals [!Ref EnableFlowLogs, "true"]
+  TwoEndpointZones: !Equals [!Ref EndpointAzCount, "2"]
+
+Resources:
+  # ---------------------------------------------------------------------------------------------------------
+  # VPC and subnets: private /26 x 2 (indexes 0 and 1 of the four /26 blocks), public /27 x 2 (the third /26
+  # block split in two). No public IP on launch.
+  # ---------------------------------------------------------------------------------------------------------
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub "vpc-${StrippedRegion}-${Context}-${Descriptor}-${EnvironmentType}"
+
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      CidrBlock: !Select [0, !Cidr [!Ref VpcCidr, 4, 6]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub "snet-${StrippedRegion}-${Context}-${Descriptor}-private-a-${EnvironmentType}"
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      CidrBlock: !Select [1, !Cidr [!Ref VpcCidr, 4, 6]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub "snet-${StrippedRegion}-${Context}-${Descriptor}-private-b-${EnvironmentType}"
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      CidrBlock: !Select [0, !Cidr [!Select [2, !Cidr [!Ref VpcCidr, 4, 6]], 2, 5]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub "snet-${StrippedRegion}-${Context}-${Descriptor}-public-a-${EnvironmentType}"
+
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      CidrBlock: !Select [1, !Cidr [!Select [2, !Cidr [!Ref VpcCidr, 4, 6]], 2, 5]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub "snet-${StrippedRegion}-${Context}-${Descriptor}-public-b-${EnvironmentType}"
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub "igw-${StrippedRegion}-${Context}-${Descriptor}-${EnvironmentType}"
+
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Route tables
+  # ---------------------------------------------------------------------------------------------------------
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "rtb-${StrippedRegion}-${Context}-${Descriptor}-public-${EnvironmentType}"
+
+  PublicInternetRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetARouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetA
+      RouteTableId: !Ref PublicRouteTable
+
+  PublicSubnetBRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetB
+      RouteTableId: !Ref PublicRouteTable
+
+  # The private table has no default route here: the NAT function creates and deletes it together with the NAT
+  # gateway (CloudFormation does not manage routes it did not declare).
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "rtb-${StrippedRegion}-${Context}-${Descriptor}-private-${EnvironmentType}"
+
+  PrivateSubnetARouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnetBRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetB
+      RouteTableId: !Ref PrivateRouteTable
+
+  # Fixed address of the NAT gateway; the NAT function attaches it when it creates the gateway.
+  NatEip:
+    Type: AWS::EC2::EIP
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "eip-${StrippedRegion}-${Context}-${Descriptor}-nat-${EnvironmentType}"
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Gateway endpoints (free) with their policies: the harness image layers and the quota table, nothing else.
+  # ---------------------------------------------------------------------------------------------------------
+  S3Endpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      VpcEndpointType: Gateway
+      RouteTableIds:
+        - !Ref PrivateRouteTable
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ImageLayersOfTheRegion
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            # The AWS-owned layer bucket of the Region, named through a variable (it is not an account bucket).
+            Resource: !Sub
+              - "arn:${AWS::Partition}:s3:::${LayerBucket}/*"
+              - LayerBucket: !Sub "prod-${AWS::Region}-starport-layer-bucket"
+      Tags:
+        - Key: Name
+          Value: !Sub "vpce-${StrippedRegion}-${Context}-${Descriptor}-s3-${EnvironmentType}"
+
+  DynamoDbEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.dynamodb"
+      VpcEndpointType: Gateway
+      RouteTableIds:
+        - !Ref PrivateRouteTable
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: QuotaTableOnly
+            Effect: Allow
+            Principal: "*"
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+              - dynamodb:UpdateItem
+            Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${StrippedRegion}-${Context}-${Descriptor}-quota-${EnvironmentType}"
+      Tags:
+        - Key: Name
+          Value: !Sub "vpce-${StrippedRegion}-${Context}-${Descriptor}-dynamodb-${EnvironmentType}"
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Security groups. A group with an embedded egress rule has no default allow-all egress; rules that reference
+  # another group are separate resources to avoid circular dependencies. The groups without usable egress carry
+  # the loopback placeholder rule that replaces the default one. No workload group has an ingress rule.
+  # ---------------------------------------------------------------------------------------------------------
+  ApiSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "sgp-${StrippedRegion}-${Context}-${Descriptor}-api-fnc-${EnvironmentType}"
+      GroupDescription: "Api function: no ingress, egress 443 to the AgentCore data plane and gateway through the NAT and to the endpoints"
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - Description: HTTPS to the AgentCore data plane and gateway (NAT path), the table and the Region services
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub "sgp-${StrippedRegion}-${Context}-${Descriptor}-api-fnc-${EnvironmentType}"
+
+  HarnessSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "sgp-${StrippedRegion}-${Context}-${Descriptor}-harness-${EnvironmentType}"
+      GroupDescription: "Harness sessions: no ingress, egress 443 only to the endpoint group and the S3 prefix list, no internet"
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - Description: HTTPS to the S3 gateway endpoint (image layers) through the managed prefix list
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          DestinationPrefixListId: !Ref S3PrefixListId
+      Tags:
+        - Key: Name
+          Value: !Sub "sgp-${StrippedRegion}-${Context}-${Descriptor}-harness-${EnvironmentType}"
+
+  ToolSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "sgp-${StrippedRegion}-${Context}-${Descriptor}-tool-fnc-${EnvironmentType}"
+      GroupDescription: "Calculation tool function: no ingress and no usable egress"
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - Description: Placeholder that removes the default egress rule (loopback only, no traffic)
+          IpProtocol: "-1"
+          CidrIp: 127.0.0.1/32
+      Tags:
+        - Key: Name
+          Value: !Sub "sgp-${StrippedRegion}-${Context}-${Descriptor}-tool-fnc-${EnvironmentType}"
+
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "sgp-${StrippedRegion}-${Context}-${Descriptor}-vpce-${EnvironmentType}"
+      GroupDescription: "Interface endpoints: 443 from the api and harness groups only, no usable egress"
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - Description: Placeholder that removes the default egress rule (loopback only, no traffic)
+          IpProtocol: "-1"
+          CidrIp: 127.0.0.1/32
+      Tags:
+        - Key: Name
+          Value: !Sub "sgp-${StrippedRegion}-${Context}-${Descriptor}-vpce-${EnvironmentType}"
+
+  ApiToEndpointsEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref ApiSecurityGroup
+      Description: Api function to the interface endpoints
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      DestinationSecurityGroupId: !Ref EndpointSecurityGroup
+
+  HarnessToEndpointsEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref HarnessSecurityGroup
+      Description: Harness sessions to the interface endpoints
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      DestinationSecurityGroupId: !Ref EndpointSecurityGroup
+
+  EndpointsFromApiIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EndpointSecurityGroup
+      Description: HTTPS from the api function
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      SourceSecurityGroupId: !Ref ApiSecurityGroup
+
+  EndpointsFromHarnessIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EndpointSecurityGroup
+      Description: HTTPS from the harness sessions
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      SourceSecurityGroupId: !Ref HarnessSecurityGroup
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Interface endpoints with private DNS, in the first private subnet (and the second when EndpointAzCount is 2).
+  # No endpoint policy: access is bounded by the security group and the IAM policies of the callers.
+  # ---------------------------------------------------------------------------------------------------------
+  EcrApiEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.api"
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: !If [TwoEndpointZones, [!Ref PrivateSubnetA, !Ref PrivateSubnetB], [!Ref PrivateSubnetA]]
+      SecurityGroupIds:
+        - !Ref EndpointSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub "vpce-${StrippedRegion}-${Context}-${Descriptor}-ecr-api-${EnvironmentType}"
+
+  EcrDkrEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.dkr"
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: !If [TwoEndpointZones, [!Ref PrivateSubnetA, !Ref PrivateSubnetB], [!Ref PrivateSubnetA]]
+      SecurityGroupIds:
+        - !Ref EndpointSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub "vpce-${StrippedRegion}-${Context}-${Descriptor}-ecr-dkr-${EnvironmentType}"
+
+  BedrockRuntimeEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.bedrock-runtime"
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: !If [TwoEndpointZones, [!Ref PrivateSubnetA, !Ref PrivateSubnetB], [!Ref PrivateSubnetA]]
+      SecurityGroupIds:
+        - !Ref EndpointSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub "vpce-${StrippedRegion}-${Context}-${Descriptor}-bedrock-runtime-${EnvironmentType}"
+
+  LogsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.logs"
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: !If [TwoEndpointZones, [!Ref PrivateSubnetA, !Ref PrivateSubnetB], [!Ref PrivateSubnetA]]
+      SecurityGroupIds:
+        - !Ref EndpointSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub "vpce-${StrippedRegion}-${Context}-${Descriptor}-logs-${EnvironmentType}"
+
+  # ---------------------------------------------------------------------------------------------------------
+  # VPC flow logs (prod only), to an encrypted log group.
+  # ---------------------------------------------------------------------------------------------------------
+  FlowLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateFlowLogs
+    Properties:
+      LogGroupName: !Sub "lg-${StrippedRegion}-${Context}-${Descriptor}-vpc-flow-${EnvironmentType}"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref KmsKeyArn
+
+  FlowLogRole:
+    Type: AWS::IAM::Role
+    Condition: CreateFlowLogs
+    Properties:
+      RoleName: !Sub "iamr-${StrippedRegion}-${Context}-${Descriptor}-flowlog-${EnvironmentType}"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: vpc-flow-logs.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc-flow-log/*"
+      Policies:
+        - PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-${Descriptor}-flowlog-${EnvironmentType}"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: WriteFlowLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:DescribeLogStreams
+                Resource:
+                  - !GetAtt FlowLogGroup.Arn
+                  - !Sub "${FlowLogGroup.Arn}:*"
+
+  FlowLog:
+    Type: AWS::EC2::FlowLog
+    Condition: CreateFlowLogs
+    Properties:
+      ResourceId: !Ref Vpc
+      ResourceType: VPC
+      TrafficType: ALL
+      LogDestinationType: cloud-watch-logs
+      LogDestination: !GetAtt FlowLogGroup.Arn
+      DeliverLogsPermissionArn: !GetAtt FlowLogRole.Arn
+      Tags:
+        - Key: Name
+          Value: !Sub "flog-${StrippedRegion}-${Context}-${Descriptor}-${EnvironmentType}"
+
+Outputs:
+  VpcId:
+    Description: Id of the VPC
+    Value: !Ref Vpc
+
+  DefaultSecurityGroupId:
+    Description: Default security group of the VPC (locked by the deploy step)
+    Value: !GetAtt Vpc.DefaultSecurityGroup
+
+  PrivateSubnetIds:
+    Description: Private subnet ids, comma separated (zone a first)
+    Value: !Join [",", [!Ref PrivateSubnetA, !Ref PrivateSubnetB]]
+
+  NatPublicSubnetId:
+    Description: Public subnet where the NAT function creates the NAT gateway (zone a)
+    Value: !Ref PublicSubnetA
+
+  PrivateRouteTableId:
+    Description: Private route table (the NAT function owns its default route)
+    Value: !Ref PrivateRouteTable
+
+  NatEipAllocationId:
+    Description: Allocation id of the Elastic IP of the NAT gateway
+    Value: !GetAtt NatEip.AllocationId
+
+  ApiSecurityGroupId:
+    Description: Id of the api function security group
+    Value: !Ref ApiSecurityGroup
+
+  HarnessSecurityGroupId:
+    Description: Id of the harness security group
+    Value: !Ref HarnessSecurityGroup
+
+  ToolSecurityGroupId:
+    Description: Id of the calculation tool security group
+    Value: !Ref ToolSecurityGroup

@@ -1,0 +1,107 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Planted defects of the api stack, a wildcard origin, an API key and usage plan, verbose logs, secrets and wide roles
+Parameters:
+  WebOrigin:
+    Type: String
+Resources:
+  RestApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: my-api
+      StageName: prod
+      EndpointConfiguration:
+        Type: EDGE
+      Cors:
+        AllowMethods: "'*'"
+        AllowOrigin: "'*'"
+      Auth:
+        ApiKeyRequired: true
+        UsagePlan:
+          CreateUsagePlan: PER_API
+        Authorizers:
+          Open:
+            UserPoolArn: arn:aws:cognito-idp:us-east-2:123456789012:userpool/pool
+      AccessLogSetting:
+        DestinationArn: !GetAtt AccessLogs.Arn
+        Format: '{"requestId":"$context.requestId","authorization":"$input.params(''Authorization'')","email":"$context.authorizer.claims.email","header":"$input.params().header"}'
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          LoggingLevel: INFO
+          DataTraceEnabled: true
+          MetricsEnabled: true
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'*'"
+          ResponseTemplates:
+            application/json: '{"error":{"message":$context.error.messageString'
+  AccessLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: access
+  Key:
+    Type: AWS::ApiGateway::ApiKey
+    Properties:
+      Enabled: true
+  Plan:
+    Type: AWS::ApiGateway::UsagePlan
+    Properties:
+      UsagePlanName: plan
+  Credentials:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: a secret
+  Parameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /other/place/value
+      Type: String
+      Value: x
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.14
+      Handler: x.y
+      CodeUri: x
+      ReservedConcurrentExecutions: 5
+      Environment:
+        Variables:
+          API_TOKEN: abcdef
+          DB_PASSWORD: abcdef
+          THE_SECRET: abcdef
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: wide-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: wide
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: kms:*
+                Resource: "*"
+              - Effect: Allow
+                Action: iam:*
+                Resource: "*"
+              - Effect: Allow
+                Action: "*"
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParametersByPath
+                Resource: "*"
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: "*"

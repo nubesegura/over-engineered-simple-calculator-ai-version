@@ -1,0 +1,16 @@
+{
+  "Parameters": {
+    "EnvironmentType": "dev",
+    "TagTeamOwner": "nube-segura",
+    "TagProjectName": "over-engineered-calculator",
+    "TagAppName": "calc-api",
+    "TagRepoName": "over-engineered-simple-calculator-ai-version"
+  },
+  "Tags": {
+    "team-owner": "nube-segura",
+    "project-name": "over-engineered-calculator",
+    "app-name": "calc-api",
+    "repo-name": "over-engineered-simple-calculator-ai-version",
+    "env-type": "dev"
+  }
+}

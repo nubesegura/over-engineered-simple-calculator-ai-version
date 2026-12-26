@@ -1,0 +1,25 @@
+[importlinter]
+include_external_packages = True
+root_packages =
+    nl_api
+
+[importlinter:contract:layers]
+name = Hexagonal layers for nl_api
+type = layers
+layers =
+    nl_api.adapters
+    nl_api.application
+    nl_api.ports
+    nl_api.domain
+exhaustive = false
+
+[importlinter:contract:core_is_pure]
+name = Domain, ports and application must not depend on infrastructure libraries
+type = forbidden
+source_modules =
+    nl_api.domain
+    nl_api.ports
+    nl_api.application
+forbidden_modules =
+    boto3
+    botocore

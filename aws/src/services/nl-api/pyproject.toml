@@ -1,0 +1,13 @@
+# Tooling of the nl-api service. Ruff is configured in ../../ruff.toml; tool versions are pinned in
+# ../../calculator_core/pyproject.toml (dev extra) and runtime versions in ../../requirements.txt.
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+mypy_path = "src:../../calculator_core/src:tests"
+explicit_package_bases = true
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "../../calculator_core/src", "tests"]
+testpaths = ["tests"]
+addopts = "--cov=nl_api --cov-report=term-missing --cov-fail-under=85"

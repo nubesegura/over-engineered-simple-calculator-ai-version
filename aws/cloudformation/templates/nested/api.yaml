@@ -1,0 +1,823 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Api nested stack of the root (SAM): the Regional REST API with the Cognito authorizer, request validator, gateway
+  responses with the error shape, access and execution logs, the optional custom domain with its mapping and DNS
+  contract parameters, the optional web ACL association, the nl-api function (in the private subnets) with its role
+  and log group, the per-user quota table, the seven alarms and the two saved log queries. There is no API key and
+  no usage plan: the per-user limits live in the quota table.
+
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment type (dev or prod); always the last segment of every resource name
+    AllowedValues: [dev, prod]
+
+  Context:
+    Type: String
+    Description: Workload context acronym shared by every resource of the project
+    AllowedPattern: ^[a-z][a-z0-9]{1,15}$
+
+  Descriptor:
+    Type: String
+    Description: Backend descriptor in the resource names and in the DNS contract path (ai)
+    AllowedPattern: ^[a-z][a-z0-9]{0,7}$
+
+  StrippedRegion:
+    Type: String
+    Description: Region without dashes, used in resource names (for example useast2)
+    AllowedPattern: ^[a-z]{2}[a-z0-9]{4,12}$
+
+  PermissionsBoundaryName:
+    Type: String
+    Description: Name of the baseline IAM permissions boundary policy attached to every role
+    AllowedPattern: ^iamp-[a-z0-9]+-baseline-boundary-org$
+
+  LogRetentionDays:
+    Type: Number
+    Description: Retention in days of the log groups
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653]
+
+  EnableXRay:
+    Type: String
+    Description: Active X-Ray tracing of the API stage and the function (prod only)
+    AllowedValues: ["true", "false"]
+
+  ApiThrottlingRateLimit:
+    Type: Number
+    Description: Stage throttle, steady-state requests per second on every method
+    MinValue: 1
+
+  ApiThrottlingBurstLimit:
+    Type: Number
+    Description: Stage throttle, burst of requests on every method
+    MinValue: 1
+
+  QuotaBurstLimit:
+    Type: Number
+    Description: Per-user burst limit enforced in the quota table before any model call
+    MinValue: 1
+
+  QuotaDailyLimit:
+    Type: Number
+    Description: Per-user calls per day enforced in the quota table before any model call
+    MinValue: 1
+
+  TablePointInTimeRecovery:
+    Type: String
+    Description: Point-in-time recovery of the quota table (prod only)
+    AllowedValues: ["true", "false"]
+
+  TableDeletionProtection:
+    Type: String
+    Description: Deletion protection of the quota table (prod only; dev must stay destroyable)
+    AllowedValues: ["true", "false"]
+
+  TableContributorInsights:
+    Type: String
+    Description: Contributor Insights on the quota table (prod only)
+    AllowedValues: ["true", "false"]
+
+  CustomDomainEnabled:
+    Type: String
+    Description: Custom domain on the API (the execute-api endpoint is always disabled)
+    AllowedValues: ["true", "false"]
+
+  WebOrigin:
+    Type: String
+    Description: Allowed CORS origins of the web page, comma separated https origins, never a wildcard (the first one answers the preflight and the gateway errors)
+    AllowedPattern: ^https://[a-z0-9.-]+(:[0-9]+)?(,https://[a-z0-9.-]+(:[0-9]+)?)*$
+
+  ApiDomainName:
+    Type: String
+    Description: Custom domain name of the API (empty only while the custom domain is off)
+    Default: ""
+    AllowedPattern: ^$|^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+
+  CertificateArn:
+    Type: String
+    Description: Regional certificate of the custom domain (empty only while the custom domain is off)
+    Default: ""
+    AllowedPattern: ^$|^arn:aws:acm:[a-z0-9-]+:[0-9]{12}:certificate/[a-z0-9-]+$
+
+  CognitoUserPoolId:
+    Type: String
+    Description: Id of the webpage Cognito user pool that authorizes the API
+    AllowedPattern: ^[A-Za-z0-9_-]+$
+
+  CognitoAppClientId:
+    Type: String
+    Description: App client id of the pool, audience of the ID token (the function rejects every request when it is empty)
+    AllowedPattern: ^[A-Za-z0-9]+$
+
+  WebAclArn:
+    Type: String
+    Description: Regional web ACL of the account add-ons (prod only); empty means no association
+    Default: ""
+    AllowedPattern: ^$|^arn:aws:wafv2:us-east-2:[0-9]{12}:regional/webacl/.+$
+
+  KmsKeyArn:
+    Type: String
+    Description: ARN of the environment key (log groups and quota table)
+    AllowedPattern: ^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-z0-9-]+$
+
+  AlertTopicArn:
+    Type: String
+    Description: ARN of the alerts topic (alarm actions)
+    AllowedPattern: ^arn:aws:sns:[a-z0-9-]+:[0-9]{12}:.+$
+
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+    Description: Private subnet ids of the function (two zones)
+
+  ApiSecurityGroupId:
+    Type: String
+    Description: Id of the api function security group
+    AllowedPattern: ^sg-[0-9a-f]+$
+
+  HarnessArn:
+    Type: String
+    Description: ARN of the harness the function invokes
+    MinLength: 1
+
+  HarnessEndpointArn:
+    Type: String
+    Description: ARN of the harness endpoint the function invokes (named live)
+    MinLength: 1
+
+  GuardrailId:
+    Type: String
+    Description: Id of the guardrail the function applies
+    MinLength: 1
+
+  GuardrailArn:
+    Type: String
+    Description: ARN of the guardrail (the function role may apply this one only)
+    MinLength: 1
+
+  GuardrailVersion:
+    Type: String
+    Description: Version of the guardrail the function applies
+    MinLength: 1
+
+  GatewayUrl:
+    Type: String
+    Description: URL of the AgentCore gateway (https); the gateway id in its host name gives the gateway ARN of the role
+    AllowedPattern: ^https://[a-zA-Z0-9.-]+(/.*)?$
+
+Conditions:
+  XrayEnabled: !Equals [!Ref EnableXRay, "true"]
+  UseCustomDomain: !Equals [!Ref CustomDomainEnabled, "true"]
+  HasWebAcl: !Not [!Equals [!Ref WebAclArn, ""]]
+  PitrEnabled: !Equals [!Ref TablePointInTimeRecovery, "true"]
+  DeletionProtected: !Equals [!Ref TableDeletionProtection, "true"]
+  InsightsEnabled: !Equals [!Ref TableContributorInsights, "true"]
+
+Resources:
+  # ---------------------------------------------------------------------------------------------------------
+  # Quota table: per-user counters (hashed sub), TTL, on-demand, customer managed key. Prod: point-in-time
+  # recovery, deletion protection and Contributor Insights by parameter; the prod stack policy denies replace
+  # and delete. The name is built from the naming parts (also in the role and the endpoint policy).
+  # ---------------------------------------------------------------------------------------------------------
+  QuotaTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "tb-${StrippedRegion}-${Context}-${Descriptor}-quota-${EnvironmentType}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_hash
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_hash
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref KmsKeyArn
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [PitrEnabled, true, false]
+      DeletionProtectionEnabled: !If [DeletionProtected, true, false]
+      ContributorInsightsSpecification:
+        Enabled: !If [InsightsEnabled, true, false]
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Log groups: all in the template, retention by parameter, customer managed key
+  # ---------------------------------------------------------------------------------------------------------
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/fnc-${StrippedRegion}-${Context}-${Descriptor}-api-${EnvironmentType}"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref KmsKeyArn
+
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/apigateway/apig-${StrippedRegion}-${Context}-${Descriptor}-${EnvironmentType}"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref KmsKeyArn
+
+  # The name is fixed by API Gateway: API-Gateway-Execution-Logs_<api id>/<stage>.
+  ApiExecutionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "API-Gateway-Execution-Logs_${RestApi}/${EnvironmentType}"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref KmsKeyArn
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Function role: one role for this workload. ARNs are built with Sub, never with GetAtt. The KMS rights mirror
+  # the key policy (grant d): the table through DynamoDB and the guardrail through Bedrock only.
+  # ---------------------------------------------------------------------------------------------------------
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "iamr-${StrippedRegion}-${Context}-${Descriptor}-api-${EnvironmentType}"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: !Sub "iamp-${StrippedRegion}-${Context}-${Descriptor}-api-${EnvironmentType}"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokeHarness
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:InvokeHarness
+                  - bedrock-agentcore:InvokeAgentRuntime
+                Resource:
+                  - !Ref HarnessArn
+                  - !Ref HarnessEndpointArn
+              - Sid: InvokeGateway
+                Effect: Allow
+                Action: bedrock-agentcore:InvokeGateway
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/${GatewayId}"
+                  - GatewayId: !Select [0, !Split [".", !Select [2, !Split ["/", !Ref GatewayUrl]]]]
+              - Sid: ApplyGuardrail
+                Effect: Allow
+                Action: bedrock:ApplyGuardrail
+                Resource: !Ref GuardrailArn
+              - Sid: ReadAndWriteQuotaTable
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/tb-${StrippedRegion}-${Context}-${Descriptor}-quota-${EnvironmentType}"
+              - Sid: UseKeyForQuotaTable
+                Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref KmsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "dynamodb.${AWS::Region}.amazonaws.com"
+              - Sid: UseKeyForGuardrail
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Ref KmsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "bedrock.${AWS::Region}.amazonaws.com"
+              # The interface actions of a function in a VPC cannot be scoped to a resource.
+              - Sid: ManageNetworkInterfaces
+                Effect: Allow
+                Action:
+                  - ec2:CreateNetworkInterface
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DeleteNetworkInterface
+                  - ec2:AssignPrivateIpAddresses
+                  - ec2:UnassignPrivateIpAddresses
+                Resource: "*"
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fnc-${StrippedRegion}-${Context}-${Descriptor}-api-${EnvironmentType}:*"
+              - !If
+                - XrayEnabled
+                - Sid: XRayTracing
+                  Effect: Allow
+                  Action:
+                    - xray:PutTraceSegments
+                    - xray:PutTelemetryRecords
+                  Resource: "*"
+                - !Ref AWS::NoValue
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Function: private subnets, no reserved concurrency (bounded by the stage throttle and the per-user quota),
+  # invoked only by the API (synchronous: no dead-letter queue applies). Environment: names and ids only.
+  # ---------------------------------------------------------------------------------------------------------
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "fnc-${StrippedRegion}-${Context}-${Descriptor}-api-${EnvironmentType}"
+      Role: !GetAtt ApiRole.Arn
+      Runtime: python3.14
+      Architectures: [arm64]
+      Handler: nl_api.handler.lambda_handler
+      CodeUri: ../../../.build/lambdas/nl-api
+      MemorySize: 512
+      Timeout: 28
+      Tracing: !If [XrayEnabled, Active, PassThrough]
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref ApiLogGroup
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref ApiSecurityGroupId
+        SubnetIds: !Ref PrivateSubnetIds
+      Environment:
+        Variables:
+          ENV_TYPE: !Ref EnvironmentType
+          QUOTA_TABLE_NAME: !Ref QuotaTable
+          HARNESS_ARN: !Ref HarnessArn
+          HARNESS_ENDPOINT_NAME: live
+          GUARDRAIL_ID: !Ref GuardrailId
+          GUARDRAIL_VERSION: !Ref GuardrailVersion
+          GATEWAY_URL: !Ref GatewayUrl
+          GATEWAY_TOOL_NAME: !Sub "agct-${StrippedRegion}-${Context}-${Descriptor}-calc-${EnvironmentType}___calculate"
+          CORS_ALLOWED_ORIGIN: !Ref WebOrigin
+          COGNITO_APP_CLIENT_ID: !Ref CognitoAppClientId
+          QUOTA_BURST_LIMIT: !Ref QuotaBurstLimit
+          QUOTA_DAILY_LIMIT: !Ref QuotaDailyLimit
+      Events:
+        PostCalculate:
+          Type: Api
+          Properties:
+            RestApiId: !Ref RestApi
+            Path: /calculate
+            Method: post
+            RequestModel:
+              Model: CalculateRequest
+              Required: true
+              ValidateBody: true
+
+  # ---------------------------------------------------------------------------------------------------------
+  # REST API: Regional, execute-api endpoint disabled, Cognito authorizer on every method (the preflight is
+  # answered without one), body validator (sentence 1..200, mode enum, nothing else), stage throttle, access log
+  # without headers, execution log ERROR with data trace off, gateway responses with the error shape and CORS.
+  # No API key and no usage plan.
+  # ---------------------------------------------------------------------------------------------------------
+  RestApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub "apig-${StrippedRegion}-${Context}-${Descriptor}-${EnvironmentType}"
+      StageName: !Ref EnvironmentType
+      OpenApiVersion: "3.0"
+      DisableExecuteApiEndpoint: true
+      EndpointConfiguration:
+        Type: REGIONAL
+      TracingEnabled: !If [XrayEnabled, true, false]
+      Cors:
+        AllowMethods: "'POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: !Sub
+          - "'${FirstOrigin}'"
+          - FirstOrigin: !Select [0, !Split [",", !Ref WebOrigin]]
+        MaxAge: 600
+      Auth:
+        DefaultAuthorizer: CognitoAuth
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          CognitoAuth:
+            UserPoolArn: !Sub "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${CognitoUserPoolId}"
+            Identity:
+              Header: Authorization
+      Models:
+        CalculateRequest:
+          type: object
+          required:
+            - sentence
+            - mode
+          additionalProperties: false
+          properties:
+            sentence:
+              type: string
+              minLength: 1
+              maxLength: 200
+            mode:
+              type: string
+              enum:
+                - tool
+                - model
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub
+                - "'${FirstOrigin}'"
+                - FirstOrigin: !Select [0, !Split [",", !Ref WebOrigin]]
+          ResponseTemplates:
+            application/json: '{"error":{"code":"INVALID_INPUT","message":"The request was rejected.","request_id":"$context.requestId"}}'
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub
+                - "'${FirstOrigin}'"
+                - FirstOrigin: !Select [0, !Split [",", !Ref WebOrigin]]
+          ResponseTemplates:
+            application/json: '{"error":{"code":"INTERNAL_ERROR","message":"The service could not complete the request.","request_id":"$context.requestId"}}'
+        UNAUTHORIZED:
+          StatusCode: "401"
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub
+                - "'${FirstOrigin}'"
+                - FirstOrigin: !Select [0, !Split [",", !Ref WebOrigin]]
+          ResponseTemplates:
+            application/json: '{"error":{"code":"UNAUTHORIZED","message":"Authentication is required or the token is not valid.","request_id":"$context.requestId"}}'
+        ACCESS_DENIED:
+          StatusCode: "401"
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub
+                - "'${FirstOrigin}'"
+                - FirstOrigin: !Select [0, !Split [",", !Ref WebOrigin]]
+          ResponseTemplates:
+            application/json: '{"error":{"code":"UNAUTHORIZED","message":"Authentication is required or the token is not valid.","request_id":"$context.requestId"}}'
+        THROTTLED:
+          StatusCode: "429"
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub
+                - "'${FirstOrigin}'"
+                - FirstOrigin: !Select [0, !Split [",", !Ref WebOrigin]]
+          ResponseTemplates:
+            application/json: '{"error":{"code":"THROTTLED","message":"Too many requests. Try again shortly.","request_id":"$context.requestId"}}'
+        BAD_REQUEST_BODY:
+          StatusCode: "400"
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub
+                - "'${FirstOrigin}'"
+                - FirstOrigin: !Select [0, !Split [",", !Ref WebOrigin]]
+          ResponseTemplates:
+            application/json: '{"error":{"code":"INVALID_INPUT","message":"The request body is not valid.","request_id":"$context.requestId"}}'
+        REQUEST_TOO_LARGE:
+          StatusCode: "413"
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub
+                - "'${FirstOrigin}'"
+                - FirstOrigin: !Select [0, !Split [",", !Ref WebOrigin]]
+          ResponseTemplates:
+            application/json: '{"error":{"code":"INVALID_INPUT","message":"The request is too large.","request_id":"$context.requestId"}}'
+        INTEGRATION_TIMEOUT:
+          StatusCode: "504"
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub
+                - "'${FirstOrigin}'"
+                - FirstOrigin: !Select [0, !Split [",", !Ref WebOrigin]]
+          ResponseTemplates:
+            application/json: '{"error":{"code":"UPSTREAM_TIMEOUT","message":"The service took too long to answer.","request_id":"$context.requestId"}}'
+      AccessLogSetting:
+        DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","resourcePath":"$context.resourcePath","status":"$context.status","responseLength":"$context.responseLength","integrationStatus":"$context.integrationStatus","integrationLatency":"$context.integrationLatency","errorMessage":"$context.error.message","sub":"$context.authorizer.claims.sub","wafResponseCode":"$context.wafResponseCode"}'
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          LoggingLevel: ERROR
+          DataTraceEnabled: false
+          MetricsEnabled: true
+          ThrottlingRateLimit: !Ref ApiThrottlingRateLimit
+          ThrottlingBurstLimit: !Ref ApiThrottlingBurstLimit
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Custom domain (TLS 1.2), mapping on the generated stage, DNS contract parameters read by another repository,
+  # and the optional association with the account web ACL.
+  # ---------------------------------------------------------------------------------------------------------
+  CustomDomain:
+    Type: AWS::ApiGateway::DomainName
+    Condition: UseCustomDomain
+    Properties:
+      DomainName: !Ref ApiDomainName
+      RegionalCertificateArn: !Ref CertificateArn
+      EndpointConfiguration:
+        Types:
+          - REGIONAL
+      SecurityPolicy: TLS_1_2
+
+  BasePathMapping:
+    Type: AWS::ApiGateway::BasePathMapping
+    Condition: UseCustomDomain
+    Properties:
+      DomainName: !Ref CustomDomain
+      RestApiId: !Ref RestApi
+      Stage: !Ref RestApiStage
+
+  DnsNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${Context}/${EnvironmentType}/api-backends/${Descriptor}/dns-name"
+      Description: Regional domain name of the API custom domain, none while the custom domain is off
+      Type: String
+      Value: !If [UseCustomDomain, !GetAtt CustomDomain.RegionalDomainName, none]
+
+  HostedZoneIdParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${Context}/${EnvironmentType}/api-backends/${Descriptor}/hosted-zone-id"
+      Description: Hosted zone id of the API custom domain regional name, none while the custom domain is off
+      Type: String
+      Value: !If [UseCustomDomain, !GetAtt CustomDomain.RegionalHostedZoneId, none]
+
+  # Only the association: the web ACL itself belongs to the account add-ons.
+  WebAclAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Condition: HasWebAcl
+    Properties:
+      ResourceArn: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/${RestApi}/stages/${RestApiStage}"
+      WebACLArn: !Ref WebAclArn
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Alarms (to the alerts topic, alarm and OK, missing data is not breaching, 5 minutes). Every custom metric
+  # name, dimension set and value is one the function emits (the template tests read the code).
+  # ---------------------------------------------------------------------------------------------------------
+  Api5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-${Descriptor}-api-5xx-${EnvironmentType}"
+      AlarmDescription: API Gateway returned server errors
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub "apig-${StrippedRegion}-${Context}-${Descriptor}-${EnvironmentType}"
+        - Name: Stage
+          Value: !Ref EnvironmentType
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopicArn
+      OKActions:
+        - !Ref AlertTopicArn
+
+  ApiFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-${Descriptor}-api-fnc-errors-${EnvironmentType}"
+      AlarmDescription: The nl-api function failed
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopicArn
+      OKActions:
+        - !Ref AlertTopicArn
+
+  ApiFunctionThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-${Descriptor}-api-fnc-throttles-${EnvironmentType}"
+      AlarmDescription: The nl-api function was throttled (no reserved concurrency; the account limit is shared)
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopicArn
+      OKActions:
+        - !Ref AlertTopicArn
+
+  # Model failures and failed extractions of the model-only flow, added.
+  ModelFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-${Descriptor}-model-failures-${EnvironmentType}"
+      AlarmDescription: The model call failed or its answer could not be extracted
+      Metrics:
+        - Id: failures
+          Label: Model failures plus failed extractions
+          Expression: FILL(model, 0) + FILL(extraction, 0)
+          ReturnData: true
+        - Id: model
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: OECalc/NL
+              MetricName: ModelFailure
+              Dimensions:
+                - Name: EnvType
+                  Value: !Ref EnvironmentType
+            Period: 300
+            Stat: Sum
+        - Id: extraction
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: OECalc/NL
+              MetricName: ExtractionFailure
+              Dimensions:
+                - Name: EnvType
+                  Value: !Ref EnvironmentType
+            Period: 300
+            Stat: Sum
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopicArn
+      OKActions:
+        - !Ref AlertTopicArn
+
+  ModelThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-${Descriptor}-model-throttles-${EnvironmentType}"
+      AlarmDescription: The model service throttled the calls
+      Namespace: OECalc/NL
+      MetricName: ModelThrottled
+      Dimensions:
+        - Name: EnvType
+          Value: !Ref EnvironmentType
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopicArn
+      OKActions:
+        - !Ref AlertTopicArn
+
+  # Guardrail interventions of both modes and both stages, added (the metric carries all three dimensions).
+  GuardrailSpikeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-${Descriptor}-guardrail-spike-${EnvironmentType}"
+      AlarmDescription: Many requests were stopped by the guardrail in five minutes
+      Metrics:
+        - Id: interventions
+          Label: Guardrail interventions
+          Expression: FILL(tool_input, 0) + FILL(tool_output, 0) + FILL(model_input, 0) + FILL(model_output, 0)
+          ReturnData: true
+        - Id: tool_input
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: OECalc/NL
+              MetricName: GuardrailInterventions
+              Dimensions:
+                - Name: Mode
+                  Value: tool
+                - Name: Stage
+                  Value: input
+                - Name: EnvType
+                  Value: !Ref EnvironmentType
+            Period: 300
+            Stat: Sum
+        - Id: tool_output
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: OECalc/NL
+              MetricName: GuardrailInterventions
+              Dimensions:
+                - Name: Mode
+                  Value: tool
+                - Name: Stage
+                  Value: output
+                - Name: EnvType
+                  Value: !Ref EnvironmentType
+            Period: 300
+            Stat: Sum
+        - Id: model_input
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: OECalc/NL
+              MetricName: GuardrailInterventions
+              Dimensions:
+                - Name: Mode
+                  Value: model
+                - Name: Stage
+                  Value: input
+                - Name: EnvType
+                  Value: !Ref EnvironmentType
+            Period: 300
+            Stat: Sum
+        - Id: model_output
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: OECalc/NL
+              MetricName: GuardrailInterventions
+              Dimensions:
+                - Name: Mode
+                  Value: model
+                - Name: Stage
+                  Value: output
+                - Name: EnvType
+                  Value: !Ref EnvironmentType
+            Period: 300
+            Stat: Sum
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopicArn
+      OKActions:
+        - !Ref AlertTopicArn
+
+  FlowAMismatchAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "alrm-${StrippedRegion}-${Context}-${Descriptor}-flow-a-mismatch-${EnvironmentType}"
+      AlarmDescription: The tool flow answer did not match the tool result
+      Namespace: OECalc/NL
+      MetricName: FlowAMismatch
+      Dimensions:
+        - Name: EnvType
+          Value: !Ref EnvironmentType
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopicArn
+      OKActions:
+        - !Ref AlertTopicArn
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Saved Logs Insights queries over the function log group
+  # ---------------------------------------------------------------------------------------------------------
+  QueryByRequestId:
+    Type: AWS::Logs::QueryDefinition
+    Properties:
+      Name: !Sub "${Context}-${Descriptor}-${EnvironmentType}/by-request-id"
+      LogGroupNames:
+        - !Ref ApiLogGroup
+      QueryString: |-
+        fields @timestamp, level, message, request_id, mode, status_code, error_code
+        | filter request_id = "PASTE-THE-REQUEST-ID"
+        | sort @timestamp asc
+        | limit 200
+
+  QueryByMode:
+    Type: AWS::Logs::QueryDefinition
+    Properties:
+      Name: !Sub "${Context}-${Descriptor}-${EnvironmentType}/by-mode"
+      LogGroupNames:
+        - !Ref ApiLogGroup
+      QueryString: |-
+        fields @timestamp, mode, status_code, error_code
+        | filter ispresent(mode)
+        | stats count(*) as calls by mode, status_code, error_code
+        | sort calls desc
+
+Outputs:
+  ApiId:
+    Description: Id of the REST API
+    Value: !Ref RestApi
+
+  ApiBaseUrl:
+    Description: Base URL of the API on the custom domain (none while the custom domain is off)
+    Value: !If [UseCustomDomain, !Sub "https://${ApiDomainName}", none]
+
+  ApiRegionalDomainName:
+    Description: Regional endpoint name of the custom domain (none while the custom domain is off)
+    Value: !If [UseCustomDomain, !GetAtt CustomDomain.RegionalDomainName, none]

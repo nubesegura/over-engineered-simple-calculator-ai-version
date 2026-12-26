@@ -1,0 +1,17 @@
+# Shared by calculator_core and every service under services/: run `ruff check .` from aws/src to lint all of them.
+line-length = 100
+target-version = "py314"
+extend-exclude = [".venv"]
+
+[lint]
+select = ["E", "F", "W", "I", "N", "B", "S", "UP", "SIM"]
+
+[lint.per-file-ignores]
+"**/tests/**" = [
+    "S101",  # pytest uses plain asserts
+    "S105",  # fake tokens in fixtures
+    "S106",  # fake AWS credentials for Stubber clients
+]
+
+[lint.isort]
+known-first-party = ["calculator_core", "nl_api", "calc_tool", "nat_scheduler", "tests"]

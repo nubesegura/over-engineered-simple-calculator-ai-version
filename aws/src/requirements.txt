@@ -1,0 +1,17 @@
+# Runtime dependencies of the Lambda functions, as the tests install them. nl-api is packaged with these versions
+# (hash lock: aws/scripts/locks/requirements-nl-api.txt); the other functions use the SDK of the Lambda runtime.
+#
+# Project rule: PINNED versions (==), transitives included, so every deployment is reproducible.
+# The Lambda runtime ships boto3 in a version AWS changes without notice: it is pinned so the packaged code
+# always runs with the version it was tested with.
+
+# --- Top level ---
+boto3==1.43.106
+
+# --- Transitive (pinned) ---
+botocore==1.43.106
+jmespath==1.1.0
+python-dateutil==2.9.0.post0
+s3transfer==0.19.2
+six==1.17.0
+urllib3==2.8.0

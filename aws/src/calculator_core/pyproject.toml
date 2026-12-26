@@ -1,0 +1,36 @@
+[project]
+name = "calculator_core"
+version = "0.2.0"
+description = "Domain, use cases, ports and adapters shared by the calculator Lambdas"
+requires-python = ">=3.14"
+# Runtime dependencies are NOT declared here: the only source of truth is
+# ../requirements.txt (shared by every Lambda), with pinned versions. Local environment:
+#   pip install -r ../requirements.txt -e ".[dev]"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.7",
+    "mypy==2.4.1",
+    "import-linter==2.15",
+    "PyYAML==6.0.4",
+    "types-PyYAML==6.0.12.20261206",
+]
+
+[build-system]
+requires = ["setuptools==84.0.0"]
+build-backend = "setuptools.build_meta"
+
+# Ruff is configured in ../ruff.toml, shared with services/*.
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+addopts = "--cov=calculator_core --cov-report=term-missing --cov-fail-under=85"
+testpaths = ["tests"]

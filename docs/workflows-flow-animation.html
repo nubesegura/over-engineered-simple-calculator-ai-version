@@ -1,0 +1,4084 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI version: GitHub Actions pipelines</title>
+<style>
+:root{--bg:#f3f2f1;--panel:#fff;--ink:#242424;--mute:#605e5c;--line:#c8c6c4;--wire:#8a8886;--blue:#0078d4;--ok:#107c10;--bad:#c50f1f;--wait:#9a5b00;--skip:#8a8886;--soft:#eaf3fb;--softbad:#fdecee}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1b1a19;--panel:#292827;--ink:#f3f2f1;--mute:#b8b5b2;--line:#4a4846;--wire:#8a8886;--blue:#4fa9ee;--ok:#54b054;--bad:#f1707b;--wait:#f0a842;--skip:#979593;--soft:#12354f;--softbad:#4a2024}}
+:root[data-theme=dark]{--bg:#1b1a19;--panel:#292827;--ink:#f3f2f1;--mute:#b8b5b2;--line:#4a4846;--wire:#8a8886;--blue:#4fa9ee;--ok:#54b054;--bad:#f1707b;--wait:#f0a842;--skip:#979593;--soft:#12354f;--softbad:#4a2024}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI",system-ui,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:1px solid var(--line);border-radius:3px;padding:4px 11px}
+button:hover{border-color:var(--blue)}:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+header{background:var(--panel);padding:13px 20px 0;border-bottom:1px solid var(--line)}
+h1{font-size:19px;font-weight:600;margin:0}.sub{color:var(--mute);margin:2px 0 8px}
+.views{display:flex;gap:4px;align-items:center}.views [role=tab]{border:0;border-bottom:2px solid transparent;border-radius:0;padding:7px 10px}
+.views [aria-selected=true]{border-color:var(--blue);font-weight:600}.views .sp{flex:1}
+main{display:grid;grid-template-columns:270px minmax(0,1fr);min-height:80vh}
+nav{background:var(--panel);border-right:1px solid var(--line);padding:10px}
+nav h2{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:12px 6px 4px}
+nav button{display:block;width:100%;text-align:left;border:0;padding:6px 8px;border-left:3px solid transparent}
+nav button[aria-current=true]{background:var(--soft);border-left-color:var(--blue);font-weight:600}
+section{padding:14px 18px;min-width:0}
+.desc{max-width:105ch;margin:2px 0 10px}h3{margin:0;font-size:17px}
+.ctl{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.ctl .pos{color:var(--mute);margin-left:6px}
+.cap{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--blue);padding:8px 12px;margin-bottom:10px;min-height:56px}
+.cap b{display:block}
+.view{overflow:auto;border:1px solid var(--line);background:var(--bg);max-height:76vh;overscroll-behavior:contain}
+.all .view{max-height:none}.sizer{position:relative}.canvas{position:absolute;left:0;top:0;transform-origin:0 0}
+.canvas svg{position:absolute;left:0;top:0}
+.zone{position:absolute;border:1px dashed var(--wire)}.zone>span{position:absolute;left:20px;top:14px;font-weight:600;font-size:15px}
+.frame{position:absolute;border:1px dashed var(--fc);border-radius:4px;background:color-mix(in srgb,var(--fc) 6%,transparent)}
+.frame>span{position:absolute;left:10px;top:3px;font-size:11.5px;color:var(--fc);font-weight:600;white-space:nowrap}
+.trig{position:absolute;background:var(--panel);border:1px solid var(--wire);border-radius:22px;overflow:hidden;box-shadow:0 2px 5px #0002}
+.trig .top{padding:16px 18px 11px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 45%,var(--panel))}
+.trig .top b{font-size:15px;font-weight:600}.trig .low{padding:10px 18px;font-size:12.5px;overflow-wrap:anywhere}
+.trig .low i{font-style:normal;display:block;color:var(--mute);margin-top:6px;font-size:11.5px}
+.card{position:absolute;background:var(--panel);border:1px solid var(--wire);border-top:5px solid var(--st);box-shadow:0 2px 5px #0002;padding:0;text-align:left;border-radius:0;display:block;cursor:pointer;overflow:visible}
+.card .hd{height:101px;padding:7px 12px 0;border-bottom:1px solid var(--line)}
+.card .nm{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.card .stt{color:var(--st);display:block;font-size:12.5px;height:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:color-mix(in srgb,var(--fc) 14%,var(--panel));border:1px solid var(--fc);color:var(--ink);font:600 12px/18px Consolas,monospace;padding:0 7px;border-radius:9px}
+.card .jb{display:block;color:var(--mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tk{display:flex;gap:6px;height:20px;line-height:20px;padding:0 10px;font-size:12px;white-space:nowrap}
+.tk span:last-child{overflow:hidden;text-overflow:ellipsis}.tk .ic{width:14px;flex:none;text-align:center;font-weight:700}
+.tk.ok .ic{color:var(--ok)}.tk.run{background:var(--soft)}.tk.run .ic{color:var(--blue)}.tk.bad{background:var(--softbad)}.tk.bad .ic{color:var(--bad)}.tk.skip{color:var(--skip)}.tk.skip span:last-child{text-decoration:line-through}
+.card.pending{--st:var(--line)}.card.ok{--st:var(--ok)}.card.run{--st:var(--blue);box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 35%,transparent)}.card.bad{--st:var(--bad)}.card.skip{--st:var(--skip);opacity:.72}.card.wait{--st:var(--wait)}
+.card.pending .stt{color:var(--mute)}
+.gate{position:absolute;left:-26px;top:38px;width:30px;height:30px;border-radius:50%;background:var(--panel);border:2px solid var(--wait);display:grid;place-items:center}
+.gate svg{position:static;width:17px;height:17px}
+.wire{fill:none;stroke:var(--wire);stroke-width:1.6}.wire.run{stroke:var(--blue);stroke-width:2.6;stroke-dasharray:7 5;animation:m .6s linear infinite}.wire.ok{stroke:var(--ok);stroke-width:2}.wire.off{stroke-dasharray:3 4;opacity:.6}
+@keyframes m{to{stroke-dashoffset:-12}}
+@media (prefers-reduced-motion:reduce){.wire.run{animation:none}}
+aside{background:var(--panel);border:1px solid var(--line);margin-top:10px;padding:12px 14px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;vertical-align:top;padding:5px 8px;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:600}
+code{font:12px Consolas,monospace;overflow-wrap:anywhere}
+details{background:var(--panel);border:1px solid var(--line);margin-bottom:8px;padding:8px 12px;overflow-x:auto}summary{cursor:pointer}
+.lg{display:flex;gap:14px;flex-wrap:wrap;color:var(--mute);font-size:12px;margin:8px 0}.lg b{font-weight:700}
+.allitem{margin-bottom:26px}
+.mute{color:var(--mute)}
+@media (max-width:800px){main{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid var(--line);max-height:34vh;overflow:auto}section{padding:12px 16px}}
+@media print{nav,.ctl,.views{display:none}main{display:block}.view{max-height:none;overflow:visible}}
+</style>
+</head>
+<body>
+<header><h1 id="h"></h1><div class="sub" id="sub"></div><div class="views" role="tablist" id="views"></div></header>
+<main><nav id="nav" aria-label="Scenarios"></nav><section id="sec"></section></main>
+<script>
+const DATA = {
+ "title": "AI version: GitHub Actions pipelines",
+ "subtitle": "What the workflow files and their scripts define. Every scenario is read from the code; no run is recorded here.",
+ "asOf": "2026-12-22",
+ "source": ".github/workflows, .github/actions, scripts and aws/scripts (working tree, develop)",
+ "files": {
+  "ci.yml": {
+   "role": "Top CI workflow: governance, workflow lint, docs checks and the two cloud gates.",
+   "triggers": [
+    "pull request to develop or main",
+    "called by deploy-dev.yml and deploy-prod.yml (no push trigger of its own)"
+   ],
+   "calls": [
+    "aws-ci.yml",
+    "azure-ci.yml"
+   ]
+  },
+  "aws-ci.yml": {
+   "role": "AWS quality gate: Python, templates and scripts, without credentials.",
+   "triggers": [
+    "called by ci.yml"
+   ],
+   "calls": []
+  },
+  "azure-ci.yml": {
+   "role": "Placeholder gate for a future Azure port.",
+   "triggers": [
+    "called by ci.yml"
+   ],
+   "calls": []
+  },
+  "custom-rules-scan.yml": {
+   "role": "Organization Checkov rules on the templates.",
+   "triggers": [
+    "push to develop or main",
+    "pull request to develop or main"
+   ],
+   "calls": []
+  },
+  "deploy.yml": {
+   "role": "Reusable deploy of one environment.",
+   "triggers": [
+    "called by deploy-dev.yml and deploy-prod.yml"
+   ],
+   "calls": []
+  },
+  "deploy-dev.yml": {
+   "role": "Gate and deploy of dev.",
+   "triggers": [
+    "push to develop (needs DEPLOY_ON_PUSH = true)",
+    "manual, with mode"
+   ],
+   "calls": [
+    "ci.yml",
+    "deploy.yml"
+   ]
+  },
+  "deploy-prod.yml": {
+   "role": "Gate and deploy of prod.",
+   "triggers": [
+    "push to main (needs DEPLOY_ON_PUSH = true)",
+    "manual"
+   ],
+   "calls": [
+    "ci.yml",
+    "deploy.yml"
+   ]
+  },
+  "destroy-dev.yml": {
+   "role": "Manual teardown of dev, plan by default.",
+   "triggers": [
+    "manual only"
+   ],
+   "calls": []
+  }
+ },
+ "stages": {
+  "gov": {
+   "file": "ci.yml",
+   "job": "governance",
+   "name": "Governance and DLP",
+   "meta": "ubuntu-latest, 15 min. RUN_CI_ON_GITHUB is not 'false', or the run was started by hand",
+   "summary": "Repository rules: no sensitive file, no tracked file that is ignored, no account or personal identifier.",
+   "tasks": [
+    {
+     "t": "Check out repository",
+     "do": "Gets the code without keeping the token.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      36
+     ]
+    },
+    {
+     "t": "Reject sensitive files",
+     "do": "ci_local.sh governance fails on .env, secrets.yml, .pem or .key files (.env.example is allowed).",
+     "steps": [
+      "Governance checks"
+     ],
+     "lines": [
+      41
+     ]
+    },
+    {
+     "t": "Reject tracked ignored files",
+     "do": "Fails when a tracked file matches .gitignore.",
+     "steps": [
+      "Governance checks"
+     ],
+     "lines": [
+      41
+     ]
+    },
+    {
+     "t": "Scan for identifiers",
+     "do": "scripts/ci/no_identifiers.sh looks for account ids, account ARNs, e-mail addresses and domain names in infrastructure, workflows, docs, azure and .env.example.",
+     "steps": [
+      "Governance checks"
+     ],
+     "lines": [
+      41
+     ]
+    }
+   ]
+  },
+  "lint": {
+   "file": "ci.yml",
+   "job": "actionlint",
+   "name": "Workflow lint",
+   "meta": "ubuntu-latest, 15 min. RUN_CI_ON_GITHUB is not 'false', or the run was started by hand",
+   "summary": "Lints every workflow and the shell of its run blocks.",
+   "tasks": [
+    {
+     "t": "Check out repository",
+     "do": "Gets the code.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      50
+     ]
+    },
+    {
+     "t": "Install pinned actionlint",
+     "do": "Downloads the pinned release and checks its SHA-256.",
+     "steps": [
+      "actionlint"
+     ],
+     "lines": [
+      57
+     ]
+    },
+    {
+     "t": "Run actionlint and shellcheck",
+     "do": "Checks .github/workflows.",
+     "steps": [
+      "actionlint"
+     ],
+     "lines": [
+      57
+     ]
+    }
+   ]
+  },
+  "docs": {
+   "file": "ci.yml",
+   "job": "docs",
+   "name": "Docs checks",
+   "meta": "ubuntu-latest, 15 min. RUN_CI_ON_GITHUB is not 'false', or the run was started by hand",
+   "summary": "Lint and tests of the scripts folder; diagram builders are included once they are tracked.",
+   "tasks": [
+    {
+     "t": "Check out repository",
+     "do": "Gets the code.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      66
+     ]
+    },
+    {
+     "t": "Set up Python",
+     "do": "Composite action setup-iac installs the interpreter pinned in scripts/ci/versions.env.",
+     "steps": [
+      "Setup Tools"
+     ],
+     "lines": [
+      71
+     ]
+    },
+    {
+     "t": "Lint and test the scripts",
+     "do": "ci_local.sh docs runs ruff and pytest on scripts/. Tracked diagram builders require scripts/tests/test_diagrams.py.",
+     "steps": [
+      "Docs checks"
+     ],
+     "lines": [
+      74
+     ]
+    }
+   ]
+  },
+  "py": {
+   "file": "aws-ci.yml",
+   "job": "python",
+   "name": "AWS Python",
+   "meta": "ubuntu-latest, 15 min. Called by ci.yml",
+   "summary": "Lint, strict types, layer rules and tests of the four Python components.",
+   "tasks": [
+    {
+     "t": "Check out repository",
+     "do": "Gets the code.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      29
+     ]
+    },
+    {
+     "t": "Set up Python",
+     "do": "setup-iac installs the pinned interpreter.",
+     "steps": [
+      "Setup Tools"
+     ],
+     "lines": [
+      34
+     ]
+    },
+    {
+     "t": "Ruff lint and format",
+     "do": "Over aws/src.",
+     "steps": [
+      "Python checks"
+     ],
+     "lines": [
+      37
+     ]
+    },
+    {
+     "t": "Mypy strict and import rules",
+     "do": "calculator_core, nl-api, calc-tool and nat-scheduler; import-linter where configured.",
+     "steps": [
+      "Python checks"
+     ],
+     "lines": [
+      37
+     ]
+    },
+    {
+     "t": "Pytest with coverage",
+     "do": "Each component must reach 85 percent.",
+     "steps": [
+      "Python checks"
+     ],
+     "lines": [
+      37
+     ]
+    }
+   ]
+  },
+  "cfn": {
+   "file": "aws-ci.yml",
+   "job": "cloudformation",
+   "name": "AWS CloudFormation",
+   "meta": "ubuntu-latest, 20 min. Called by ci.yml",
+   "summary": "Offline template checks and build; no AWS account is used.",
+   "tasks": [
+    {
+     "t": "Check out repository",
+     "do": "Gets the code.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      46
+     ]
+    },
+    {
+     "t": "Set up Python",
+     "do": "setup-iac installs the pinned interpreter.",
+     "steps": [
+      "Setup Tools"
+     ],
+     "lines": [
+      51
+     ]
+    },
+    {
+     "t": "cfn-lint and sam validate",
+     "do": "Root and nested templates, dummy credentials.",
+     "steps": [
+      "CloudFormation checks"
+     ],
+     "lines": [
+      55
+     ]
+    },
+    {
+     "t": "Offline build and sam build",
+     "do": "cfn_build.py builds the Lambda packages, then sam build on the root template.",
+     "steps": [
+      "CloudFormation checks"
+     ],
+     "lines": [
+      55
+     ]
+    },
+    {
+     "t": "Check the repo-name tag",
+     "do": "Every parameter file must tag the name of this repository.",
+     "steps": [
+      "CloudFormation checks"
+     ],
+     "lines": [
+      55
+     ]
+    }
+   ]
+  },
+  "scr": {
+   "file": "aws-ci.yml",
+   "job": "scripts",
+   "name": "AWS scripts and evaluation",
+   "meta": "ubuntu-latest, 15 min. Called by ci.yml",
+   "summary": "Deploy scripts, evaluation code and workflow tests.",
+   "tasks": [
+    {
+     "t": "Check out repository",
+     "do": "Gets the code.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      66
+     ]
+    },
+    {
+     "t": "Set up Python",
+     "do": "setup-iac installs the pinned interpreter.",
+     "steps": [
+      "Setup Tools"
+     ],
+     "lines": [
+      71
+     ]
+    },
+    {
+     "t": "Ruff and mypy",
+     "do": "aws/scripts and aws/evaluation.",
+     "steps": [
+      "Scripts, evaluation and workflow tests"
+     ],
+     "lines": [
+      74
+     ]
+    },
+    {
+     "t": "Pytest with coverage",
+     "do": "Both folders, 85 percent.",
+     "steps": [
+      "Scripts, evaluation and workflow tests"
+     ],
+     "lines": [
+      74
+     ]
+    }
+   ]
+  },
+  "az": {
+   "file": "azure-ci.yml",
+   "job": "azure",
+   "name": "Azure placeholder",
+   "meta": "ubuntu-latest, 5 min. Called by ci.yml",
+   "summary": "There is no Azure code yet: it only checks that the placeholder folder exists.",
+   "tasks": [
+    {
+     "t": "Check out repository",
+     "do": "Gets the code.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      26
+     ]
+    },
+    {
+     "t": "Check azure/README.md exists",
+     "do": "ci_local.sh azure.",
+     "steps": [
+      "Azure folder present"
+     ],
+     "lines": [
+      31
+     ]
+    }
+   ]
+  },
+  "rules": {
+   "file": "custom-rules-scan.yml",
+   "job": "custom-rules-scan",
+   "name": "Custom rules scan",
+   "meta": "ubuntu-latest, 15 min. Push and PR to develop or main; skipped when RUN_CI_ON_GITHUB is 'false', for forks and for Dependabot PRs",
+   "summary": "Organization Checkov rules on aws/, with the controls of the target environment. A separate workflow: the deploy does not wait for it.",
+   "tasks": [
+    {
+     "t": "Check out code and rules",
+     "do": "The rules repository at a pinned commit, read with the secret CHECKOV_RULES_READ_TOKEN.",
+     "steps": [
+      "Check out this repository",
+      "Check out the rules"
+     ],
+     "lines": [
+      39,
+      45
+     ]
+    },
+    {
+     "t": "Install Checkov",
+     "do": "Python 3.14 and the pinned requirements.",
+     "steps": [
+      "Set up Python",
+      "Install Checkov"
+     ],
+     "lines": [
+      54,
+      61
+     ]
+    },
+    {
+     "t": "Resolve the environment",
+     "do": "develop maps to dev and main to prod.",
+     "steps": [
+      "Resolve the environment"
+     ],
+     "lines": [
+      64
+     ]
+    },
+    {
+     "t": "Scan with the custom rules",
+     "do": "Fails on any finding without a valid exception kept in the rules repository.",
+     "steps": [
+      "Scan with the custom rules"
+     ],
+     "lines": [
+      87
+     ]
+    }
+   ]
+  },
+  "d_guard": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Guards and setup",
+   "meta": "ubuntu-latest, 75 min, environment dev or prod, concurrency iac-<env>",
+   "summary": "Cheap refusals before any credential exists.",
+   "tasks": [
+    {
+     "t": "Reject other IaC selector",
+     "do": "Only CloudFormation: the variable IAC_TOOL must be unset or 'cloudformation'.",
+     "steps": [
+      "Reject an unsupported IaC selector"
+     ],
+     "lines": [
+      58
+     ]
+    },
+    {
+     "t": "Check out repository",
+     "do": "Gets the code.",
+     "steps": [
+      "Checkout repository"
+     ],
+     "lines": [
+      65
+     ]
+    },
+    {
+     "t": "Check branch and mode",
+     "do": "develop for dev, main for prod; review-only and evidence exist for dev only.",
+     "steps": [
+      "Validate the branch and the mode"
+     ],
+     "lines": [
+      70
+     ]
+    },
+    {
+     "t": "Set up Python and SAM CLI",
+     "do": "Hash-locked requirements, SAM CLI in its own environment.",
+     "steps": [
+      "Setup tools",
+      "Install script dependencies",
+      "Setup SAM CLI"
+     ],
+     "lines": [
+      100,
+      104,
+      111
+     ]
+    },
+    {
+     "t": "Build the Lambda packages",
+     "do": "cfn_build.py, offline, before credentials.",
+     "steps": [
+      "Build the packages"
+     ],
+     "lines": [
+      121
+     ]
+    }
+   ]
+  },
+  "d_front": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Front checks",
+   "meta": "composite action front-checks",
+   "summary": "Read-only checks before anything is changed.",
+   "tasks": [
+    {
+     "t": "Check branch and configuration",
+     "do": "Branch again, then names of missing variables and secrets (ROLE_ARN, AWS_ACCOUNT_ID, SUPPORT_EMAIL; region us-east-2).",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      128
+     ]
+    },
+    {
+     "t": "Assume the deploy role (OIDC)",
+     "do": "One hour session; no long-lived keys.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      128
+     ]
+    },
+    {
+     "t": "Check values and NAT margin",
+     "do": "front_checks.py: Cognito values present; dev is refused within 90 minutes before the 22:00 NAT off.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      128
+     ]
+    },
+    {
+     "t": "Check account and permissions",
+     "do": "Caller account equals the secret; the permissions boundary exists.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      128
+     ]
+    },
+    {
+     "t": "Check certificate and bucket",
+     "do": "The certificate named in SSM is ISSUED; the artifacts bucket exists in the account.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      128
+     ]
+    },
+    {
+     "t": "Check the prod gates",
+     "do": "FinOps record, nested policy rehearsal 'passed' and, after 2027-03-31, a web ACL.",
+     "steps": [
+      "Front checks"
+     ],
+     "if": "environment is prod",
+     "lines": [
+      128
+     ]
+    }
+   ]
+  },
+  "d_run": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Change set and deploy",
+   "meta": "cfn_deploy.py deploy --env <env>",
+   "summary": "One guarded root change set with its nested stacks, then the steps after the execution.",
+   "tasks": [
+    {
+     "t": "Renew AWS credentials",
+     "do": "A full hour for the long step.",
+     "steps": [
+      "Renew AWS credentials (deploy)"
+     ],
+     "lines": [
+      144
+     ]
+    },
+    {
+     "t": "Assemble and package",
+     "do": "Parameters and tags, sam build and sam package to the artifacts bucket.",
+     "steps": [
+      "Deploy"
+     ],
+     "lines": [
+      154
+     ]
+    },
+    {
+     "t": "Create the root change set",
+     "do": "Includes the nested stacks. A dev stack left in ROLLBACK_COMPLETE is deleted first (not in review).",
+     "steps": [
+      "Deploy"
+     ],
+     "lines": [
+      154
+     ]
+    },
+    {
+     "t": "Guard and integrity check",
+     "do": "Refuses removals and replacements outside guard_allowlist.json; checks that each nested template is the uploaded one.",
+     "steps": [
+      "Deploy"
+     ],
+     "lines": [
+      154
+     ]
+    },
+    {
+     "t": "Execute and wait",
+     "do": "Review modes delete the change set and stop before this.",
+     "steps": [
+      "Deploy"
+     ],
+     "if": "mode is deploy",
+     "lines": [
+      154
+     ]
+    },
+    {
+     "t": "Prod protections",
+     "do": "Termination protection and three stack policies, each read back.",
+     "steps": [
+      "Deploy"
+     ],
+     "if": "environment is prod",
+     "lines": [
+      154
+     ]
+    },
+    {
+     "t": "Lock default security group",
+     "do": "Removes every rule of the VPC default group.",
+     "steps": [
+      "Deploy"
+     ],
+     "if": "mode is deploy",
+     "lines": [
+      154
+     ]
+    },
+    {
+     "t": "NAT step",
+     "do": "Invokes the NAT function with action on and waits for the gateway.",
+     "steps": [
+      "Deploy"
+     ],
+     "if": "mode is deploy",
+     "lines": [
+      154
+     ]
+    }
+   ]
+  },
+  "d_after": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Smoke test and rehearsal",
+   "meta": "after the deploy",
+   "summary": "Proves the domain, the certificate, the authorizer and CORS answer. No calculation is made.",
+   "tasks": [
+    {
+     "t": "Renew AWS credentials",
+     "do": "The deploy step can pass one hour.",
+     "steps": [
+      "Renew AWS credentials (after the deploy)"
+     ],
+     "if": "mode is deploy",
+     "lines": [
+      169
+     ]
+    },
+    {
+     "t": "Smoke test",
+     "do": "smoke_test.py: POST without a token must be 401 and the preflight 200 or 204 with the web origin; up to 10 tries, 15 s apart.",
+     "steps": [
+      "Smoke test"
+     ],
+     "if": "mode is deploy",
+     "lines": [
+      179
+     ]
+    },
+    {
+     "t": "Rehearse prod stack policies",
+     "do": "Sets the prod nested policies on dev, reads them back and restores allow-all.",
+     "steps": [
+      "Rehearse nested stack policies"
+     ],
+     "if": "environment is dev and mode is deploy",
+     "lines": [
+      189
+     ]
+    }
+   ]
+  },
+  "x_guard": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "Request and login",
+   "meta": "ubuntu-latest, 150 min, environment dev, concurrency iac-dev (shared with deploy)",
+   "summary": "Refuses a wrong request before anything is read from AWS.",
+   "tasks": [
+    {
+     "t": "Reject other IaC selector",
+     "do": "IAC_TOOL must be unset or 'cloudformation'.",
+     "steps": [
+      "Reject an unsupported IaC selector"
+     ],
+     "lines": [
+      47
+     ]
+    },
+    {
+     "t": "Check out repository",
+     "do": "Gets the code.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      54
+     ]
+    },
+    {
+     "t": "Validate the request",
+     "do": "Only from develop; mode destroy needs the repository name typed in confirm.",
+     "steps": [
+      "Validate the request"
+     ],
+     "lines": [
+      57
+     ]
+    },
+    {
+     "t": "Set up Python and libraries",
+     "do": "Hash-locked runtime requirements.",
+     "steps": [
+      "Setup Python",
+      "Install script dependencies"
+     ],
+     "lines": [
+      77,
+      83
+     ]
+    },
+    {
+     "t": "Check the configuration",
+     "do": "Region us-east-2 and the two secrets; only names are printed.",
+     "steps": [
+      "Validate environment configuration"
+     ],
+     "lines": [
+      90
+     ]
+    },
+    {
+     "t": "Assume the role (OIDC)",
+     "do": "One hour session.",
+     "steps": [
+      "Configure AWS Credentials"
+     ],
+     "lines": [
+      102
+     ]
+    },
+    {
+     "t": "Check the account",
+     "do": "The caller account must equal the dev account secret.",
+     "steps": [
+      "Check the account"
+     ],
+     "lines": [
+      112
+     ]
+    }
+   ]
+  },
+  "x_run": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "Plan or destroy",
+   "meta": "cfn_destroy.py --env dev",
+   "summary": "Plan only reads. Destroy removes the NAT gateway and then the root stack.",
+   "tasks": [
+    {
+     "t": "Refuse near the 08:00 NAT on",
+     "do": "A destroy needs a margin of 150 minutes before the morning schedule.",
+     "steps": [
+      "Plan or destroy"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      121
+     ]
+    },
+    {
+     "t": "Check the DNS alias contract",
+     "do": "Refuses while the shared ai alias still points at this API.",
+     "steps": [
+      "Plan or destroy"
+     ],
+     "lines": [
+      121
+     ]
+    },
+    {
+     "t": "Print the plan",
+     "do": "Root stack, live NAT gateways and GuardDuty blockers; nothing is changed.",
+     "steps": [
+      "Plan or destroy"
+     ],
+     "if": "mode is plan",
+     "lines": [
+      121
+     ]
+    },
+    {
+     "t": "Turn the NAT off and wait",
+     "do": "Invokes the NAT function, waits for the gateway to be deleted and the Elastic IP released.",
+     "steps": [
+      "Plan or destroy"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      121
+     ]
+    },
+    {
+     "t": "Delete the root stack",
+     "do": "Nested stacks go with it; waits up to two hours.",
+     "steps": [
+      "Plan or destroy"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      121
+     ]
+    }
+   ]
+  },
+  "x_check": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "Leftover check",
+   "meta": "runs even when the destroy failed",
+   "summary": "Lists what is left by the repository tags; it fails when something remains.",
+   "tasks": [
+    {
+     "t": "Renew AWS credentials",
+     "do": "The destroy can pass one hour.",
+     "steps": [
+      "Renew AWS Credentials"
+     ],
+     "if": "mode is destroy and the login worked",
+     "always": true,
+     "lines": [
+      136
+     ]
+    },
+    {
+     "t": "Verify nothing is left behind",
+     "do": "post_destroy_check.py: NAT gateways, Elastic IPs and tagged resources; 4 passes, 60 s apart. Keys pending deletion do not count.",
+     "steps": [
+      "Verify nothing is left behind"
+     ],
+     "if": "mode is destroy and the login worked",
+     "always": true,
+     "lines": [
+      145
+     ]
+    }
+   ]
+  }
+ },
+ "scenarios": [
+  {
+   "id": "pr-ok",
+   "group": "Pull requests",
+   "title": "PR to develop, all green",
+   "desc": "A pull request runs the seven CI jobs and, as a separate workflow, the custom rules scan with dev controls. Nothing touches AWS.",
+   "result": "Checks pass; merging is a separate decision.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "into develop",
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "ci.yml"
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "pr-main",
+   "group": "Pull requests",
+   "title": "PR to main",
+   "desc": "Same jobs; the rules scan applies the prod controls.",
+   "result": "Checks pass; nothing is deployed by the pull request.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "into main",
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "ci.yml"
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml",
+     "name": "Custom rules scan (prod)"
+    }
+   ]
+  },
+  {
+   "id": "pr-fork",
+   "group": "Pull requests",
+   "title": "PR from a fork or Dependabot",
+   "desc": "These runs receive no secrets, so the rules scan is skipped. The CI jobs need none and run.",
+   "result": "CI result only; the rules scan runs later on the push to the target branch.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "fork or Dependabot",
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "ci.yml"
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml",
+     "outcome": "skipped",
+     "note": "Skipped: no access to the secret."
+    }
+   ]
+  },
+  {
+   "id": "pr-off",
+   "group": "Pull requests",
+   "title": "PR with CI switched off",
+   "desc": "The repository variable skips every job. The local run of scripts/ci_local.sh is then the only check.",
+   "result": "All jobs skipped.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "RUN_CI_ON_GITHUB = false",
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "ci.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "ci.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "ci.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "ci.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "ci.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "ci.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    }
+   ]
+  },
+  {
+   "id": "pr-gov",
+   "group": "Pull requests",
+   "title": "Identifier or secret file found",
+   "desc": "Example of a failing gate: an account id in a versioned file. The other jobs are independent and still run.",
+   "result": "The pull request has a failed check.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "into develop",
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "no_identifiers.sh prints the file and line."
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "ci.yml"
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "pr-test",
+   "group": "Pull requests",
+   "title": "Tests or coverage fail",
+   "desc": "A Python test fails or coverage drops under 85 percent.",
+   "result": "The pull request has a failed check.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "into develop",
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 4,
+     "note": "pytest fails."
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "ci.yml"
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "pr-rules",
+   "group": "Pull requests",
+   "title": "Custom rule fails",
+   "desc": "A template breaks an organization rule and no valid exception exists.",
+   "result": "The scan fails; CI jobs are unaffected.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "into develop",
+    "entry": "custom-rules-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "ci.yml"
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml",
+     "outcome": "failed",
+     "failAt": 3
+    }
+   ]
+  },
+  {
+   "id": "pr-new",
+   "group": "Pull requests",
+   "title": "Newer push cancels the run",
+   "desc": "A new commit on the pull request cancels the older CI run of that ref. Where the cut falls is an illustration.",
+   "result": "The older run is canceled; the new one starts.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request updated",
+    "ref": "same pull request",
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "skip": [
+      3
+     ]
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "skip": [
+      4
+     ]
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "skip": [
+      4
+     ]
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "skip": [
+      3
+     ]
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "skip": [
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dev-push",
+   "group": "Deploy DEV",
+   "title": "Push to develop, all green",
+   "desc": "Needs DEPLOY_ON_PUSH = true and RUN_CI_ON_GITHUB not false. CI is the gate of the deploy; the rules scan runs beside it and is not a gate.",
+   "result": "Dev is deployed and smoke tested; the NAT gateway is on.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "develop",
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "dev-nodeploy",
+   "group": "Deploy DEV",
+   "title": "Push with deploy on push off",
+   "desc": "DEPLOY_ON_PUSH is not 'true': the CI job of the deploy workflow is skipped too, so only the rules scan checks the push.",
+   "result": "Nothing is deployed and the CI jobs do not run.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "develop",
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "dev-off",
+   "group": "Deploy DEV",
+   "title": "Push with CI switched off",
+   "desc": "RUN_CI_ON_GITHUB = false skips CI, deploy and also the rules scan.",
+   "result": "Nothing runs.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "develop",
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml",
+     "outcome": "skipped"
+    }
+   ]
+  },
+  {
+   "id": "dev-manual",
+   "group": "Deploy DEV",
+   "title": "Manual deploy, mode deploy",
+   "desc": "Run workflow on develop. A manual run ignores both switches. The rules scan has no manual trigger.",
+   "result": "Dev is deployed and smoke tested.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "mode = deploy"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml"
+    }
+   ]
+  },
+  {
+   "id": "dev-review-only",
+   "group": "Deploy DEV",
+   "title": "Manual, mode review-only",
+   "desc": "The change set is created, checked and deleted.",
+   "result": "Nothing is executed: no NAT step, no smoke test, no rehearsal.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "mode = review-only"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      4,
+      5,
+      6,
+      7
+     ]
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Only in mode deploy."
+    }
+   ]
+  },
+  {
+   "id": "dev-evidence",
+   "group": "Deploy DEV",
+   "title": "Manual, mode evidence",
+   "desc": "The change set is created, checked and deleted. Both review modes pass the same flag to the script and behave alike.",
+   "result": "Nothing is executed: no NAT step, no smoke test, no rehearsal.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "mode = evidence"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      4,
+      5,
+      6,
+      7
+     ]
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Only in mode deploy."
+    }
+   ]
+  },
+  {
+   "id": "dev-cifail",
+   "group": "Deploy DEV",
+   "title": "CI fails, no deploy",
+   "desc": "A CI job fails after a push to develop.",
+   "result": "Deploy is skipped; dev is unchanged.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "develop",
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "A test fails."
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "dev-branch",
+   "group": "Deploy DEV",
+   "title": "Manual run from another branch",
+   "desc": "Deploy DEV is started on a branch other than develop. CI runs, then the branch check refuses.",
+   "result": "Stopped before any credential.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "other branch",
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "Branch cannot run the dev environment."
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    }
+   ]
+  },
+  {
+   "id": "dev-front",
+   "group": "Deploy DEV",
+   "title": "A front check refuses",
+   "desc": "For example a wrong account, a certificate that is not ISSUED or a missing secret.",
+   "result": "Nothing is changed in AWS.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "develop",
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "All checks run and each failure is listed."
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "dev-natmargin",
+   "group": "Deploy DEV",
+   "title": "Too close to the NAT off time",
+   "desc": "A dev run starts within 90 minutes before 22:00 America/Panama. The check also refuses the review modes.",
+   "result": "Refused before any change; start earlier or after 22:00.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "develop",
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "NAT margin."
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "dev-guard",
+   "group": "Deploy DEV",
+   "title": "Change set guard refuses",
+   "desc": "The change set would remove or replace a resource outside the allow-list.",
+   "result": "The change set is deleted; the stack is unchanged.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "develop",
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "The refusal names logical id and type."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "dev-cfnfail",
+   "group": "Deploy DEV",
+   "title": "CloudFormation update fails",
+   "desc": "The execution of the change set ends in a failed or rolled back status.",
+   "result": "The job fails; CloudFormation rolls the stack back by its default behaviour. Smoke test and rehearsal are skipped.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "develop",
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 4,
+     "note": "The script reports the final stack status."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "dev-smoke",
+   "group": "Deploy DEV",
+   "title": "Smoke test fails",
+   "desc": "The stack is deployed but the domain does not answer as expected.",
+   "result": "The job fails. There is no automatic rollback: what was deployed stays.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "develop",
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "The reason is printed, without identifiers."
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "prod-push",
+   "group": "Deploy PROD",
+   "title": "Push to main, all green",
+   "desc": "Needs DEPLOY_ON_PUSH = true. Same reusable workflow with environment prod; the rules scan uses prod controls and is not a gate.",
+   "result": "Prod is deployed, protected and smoke tested. The policy rehearsal is dev only.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "main",
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-prod.yml",
+     "approval": "Required reviewers of the prod environment, only if they are configured in GitHub"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-prod.yml",
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "prod-manual",
+   "group": "Deploy PROD",
+   "title": "Manual deploy of prod",
+   "desc": "Run workflow on main. There is no mode input: prod always deploys.",
+   "result": "Prod is deployed and smoke tested.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "main",
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-prod.yml",
+     "approval": "Required reviewers of the prod environment, only if they are configured in GitHub"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-prod.yml",
+     "skip": [
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "id": "prod-nodeploy",
+   "group": "Deploy PROD",
+   "title": "Deploy on push off",
+   "desc": "DEPLOY_ON_PUSH is not 'true'.",
+   "result": "Nothing is deployed.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "main",
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped"
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "prod-branch",
+   "group": "Deploy PROD",
+   "title": "Manual run not from main",
+   "desc": "Deploy PROD is started on another branch.",
+   "result": "Stopped by the branch check before any credential.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "other branch",
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "Branch cannot run the prod environment.",
+     "approval": "Required reviewers of the prod environment, only if they are configured in GitHub"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    }
+   ]
+  },
+  {
+   "id": "prod-gate",
+   "group": "Deploy PROD",
+   "title": "A prod gate is not met",
+   "desc": "The FinOps record or the rehearsal variable is missing, or the web ACL date has passed without one.",
+   "result": "Nothing is changed in prod.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "main",
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 5,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 6,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-prod.yml",
+     "approval": "Required reviewers of the prod environment, only if they are configured in GitHub"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "failed",
+     "failAt": 5,
+     "note": "The variable is named, never its value."
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 7,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "x-plan",
+   "group": "Destroy DEV",
+   "title": "Plan (default)",
+   "desc": "Lists what would be destroyed.",
+   "result": "Nothing is changed.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "mode = plan"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml"
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "skip": [
+      0,
+      3,
+      4
+     ]
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xr"
+     ],
+     "outcome": "skipped",
+     "note": "Only in mode destroy."
+    }
+   ]
+  },
+  {
+   "id": "x-ok",
+   "group": "Destroy DEV",
+   "title": "Destroy, all clean",
+   "desc": "The request is confirmed; the dev environment is removed and checked. There is no destroy workflow for prod.",
+   "result": "Root stack gone and nothing left with the repository tags.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "mode = destroy",
+     "confirm = repository name"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml"
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xr"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "x-confirm",
+   "group": "Destroy DEV",
+   "title": "Wrong confirmation text",
+   "desc": "Mode destroy with a confirm value other than the repository name.",
+   "result": "Stopped before AWS is touched.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "mode = destroy",
+     "confirm = other text"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "Type the repository name."
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "outcome": "skipped"
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xr"
+     ],
+     "outcome": "skipped"
+    }
+   ]
+  },
+  {
+   "id": "x-branch",
+   "group": "Destroy DEV",
+   "title": "Not started from develop",
+   "desc": "Plan or destroy from another branch.",
+   "result": "Refused.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "other branch",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "mode = plan"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "Only develop can destroy dev."
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "outcome": "skipped"
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xr"
+     ],
+     "outcome": "skipped"
+    }
+   ]
+  },
+  {
+   "id": "x-alias",
+   "group": "Destroy DEV",
+   "title": "DNS alias still points here",
+   "desc": "The shared DNS contract still targets this API.",
+   "result": "Destroy refuses. The leftover check still runs and reports the resources that remain, so it fails as well.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "mode = destroy",
+     "confirm = repository name"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml"
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Remove the alias in its repository first.",
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xr"
+     ],
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Everything is still there.",
+     "always": true
+    }
+   ]
+  },
+  {
+   "id": "x-margin",
+   "group": "Destroy DEV",
+   "title": "Too close to the NAT on time",
+   "desc": "A destroy is started within 150 minutes before 08:00 America/Panama.",
+   "result": "Refused; start after 08:00. The leftover check still runs and fails because nothing was removed.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "mode = destroy",
+     "confirm = repository name"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml"
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "outcome": "failed",
+     "failAt": 0,
+     "note": "NAT on margin.",
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xr"
+     ],
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Everything is still there.",
+     "always": true
+    }
+   ]
+  },
+  {
+   "id": "x-fail",
+   "group": "Destroy DEV",
+   "title": "Stack deletion fails",
+   "desc": "The root stack ends in DELETE_FAILED or the wait times out.",
+   "result": "The job fails; the leftover check still runs and lists what remains.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "mode = destroy",
+     "confirm = repository name"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml"
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "outcome": "failed",
+     "failAt": 4,
+     "note": "Read the stack events.",
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xr"
+     ],
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Leftovers are listed.",
+     "always": true
+    }
+   ]
+  },
+  {
+   "id": "x-left",
+   "group": "Destroy DEV",
+   "title": "Something is left behind",
+   "desc": "The stack is deleted but a tagged resource remains after the last pass.",
+   "result": "The job fails and names what is left.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "mode = destroy",
+     "confirm = repository name"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml"
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xr"
+     ],
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Delete or explain each item."
+    }
+   ]
+  }
+ ]
+};
+/* ENGINE: generic, do not edit. All content comes from DATA. */
+const $=s=>document.querySelector(s),E=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const NS='http://www.w3.org/2000/svg';
+const W=262,HEAD=106,TH=20,CG=66,X0=300,Y0=70,LG=58;
+const PAL=['#0078d4','#8764b8','#c2410c','#038387','#b4009e','#6b7a00','#4f6bed','#a4262c'];
+const FN=Object.keys(DATA.files),FC=f=>PAL[FN.indexOf(f)%PAL.length];
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let view='one',sc=0,pos=0,timer=null,fit=true,sel=null,cur=null;
+const TRIG={push:'⚡ Push',pr:'⇄ Pull request',manual:'▶ Manual run',schedule:'⏰ Schedule',call:'↪ Called workflow'};
+
+function layout(s){
+  const by={};s.stages.forEach(i=>by[i.id]=i);
+  const dep=i=>i._c??(i._c=(i.after||[]).length?1+Math.max(...i.after.map(a=>dep(by[a]))):0);
+  const lanes={};
+  s.stages.forEach(i=>{dep(i);i._d=DATA.stages[i.stage];i._h=HEAD+i._d.tasks.length*TH+8;const l=i.lane||0;lanes[l]=Math.max(lanes[l]||0,i._h)});
+  let y=Y0+26;const ly={};Object.keys(lanes).sort((a,b)=>a-b).forEach(l=>{ly[l]=y;y+=lanes[l]+LG});
+  s.stages.forEach(i=>{i._x=X0+34+i._c*(W+CG);i._y=ly[i.lane||0];i._bot=ly[i.lane||0]+lanes[i.lane||0]});
+  const w=Math.max(...s.stages.map(i=>i._x))+W+34;
+  return {by,w,h:Math.max(y,430),waves:Math.max(...s.stages.map(i=>i._c))+1};
+}
+/* A frame of the animation is one tick: [wave, tick]. Tick -1 is the approval wait. */
+function frames(s,L){
+  const f=[[-1,0]];
+  for(let w=0;w<L.waves;w++){
+    const m=s.stages.filter(i=>i._c===w);
+    if(m.some(i=>i.approval&&i.outcome!=='skipped'))f.push([w,-1]);
+    const live=m.filter(i=>i.outcome!=='skipped'&&i.outcome!=='rejected');
+    const n=live.length?Math.max(...live.map(i=>i.outcome==='failed'?lastTask(i)+1:i._d.tasks.length)):1;
+    for(let t=0;t<n;t++)f.push([w,t]);
+  }
+  f.push([L.waves,0]);return f;
+}
+function lastTask(i){let l=i.failAt;i._d.tasks.forEach((t,k)=>{if(t.always&&k>l)l=k});return l}
+function taskEnd(i,k){
+  const t=i._d.tasks[k];
+  if(i.outcome==='skipped'||i.outcome==='rejected'||(i.skip||[]).includes(k))return 'skip';
+  if(i.outcome==='canceled'&&!i.skip)return 'skip';
+  if(i.outcome==='failed'){if(k===i.failAt)return 'bad';if(k>i.failAt&&!t.always)return 'skip'}
+  return 'ok';
+}
+function stateOf(i,[w,t]){
+  const end={failed:'bad',skipped:'skip',rejected:'bad',canceled:'skip'}[i.outcome]||'ok';
+  const T=i._d.tasks.map((_,k)=>taskEnd(i,k)),n=T.length;
+  if(i._c<w)return{c:end,t:T};
+  if(i._c>w)return{c:'pending',t:T.map(()=>'')};
+  if(i.outcome==='skipped')return{c:'skip',t:T};
+  if(t===-1)return i.approval?{c:'wait',t:T.map(()=>'')}:{c:'pending',t:T.map(()=>'')};
+  if(i.outcome==='rejected')return{c:'bad',t:T};
+  const lim=i.outcome==='failed'?lastTask(i)+1:n;
+  if(t>=lim)return{c:end,t:T};
+  return{c:'run',t:T.map((x,k)=>k<t?x:k===t?(x==='skip'?'skip':'run'):'')};
+}
+const LBL={pending:'Not started',ok:'✔ Succeeded',run:'◔ In progress',bad:'✖ Failed',skip:'⊖ Skipped',wait:'⏳ Pending approval'};
+const IC={ok:'✓',run:'●',bad:'✕',skip:'–','':'○'};
+function draw(s,L,fr,host,onPick){
+  const c=E('div','canvas');c.style.width=L.w+'px';c.style.height=L.h+'px';
+  const zone=(x,w,t)=>{const z=E('div','zone');z.style.cssText=`left:${x}px;top:12px;width:${w}px;height:${L.h-24}px`;z.append(E('span','',t));c.append(z)};
+  zone(12,X0-64,'Trigger');zone(X0,L.w-X0-12,'Stages');
+  const svg=document.createElementNS(NS,'svg');svg.setAttribute('width',L.w);svg.setAttribute('height',L.h);
+  /* job frames: boxes that belong to the same YAML job */
+  const jobs={};s.stages.forEach(i=>{const k=i._d.file+'|'+i._d.job+'|'+(i.run||'');(jobs[k]=jobs[k]||[]).push(i)});
+  Object.values(jobs).filter(a=>a.length>1).forEach(a=>{
+    const x=Math.min(...a.map(i=>i._x))-24,y=Math.min(...a.map(i=>i._y))-26,r=Math.max(...a.map(i=>i._x))+W+12,b=Math.max(...a.map(i=>i._y+i._h))+12;
+    const f=E('div','frame');f.style.cssText=`left:${x}px;top:${y}px;width:${r-x}px;height:${b-y}px;--fc:${FC(a[0]._d.file)}`;
+    f.append(E('span','',`One job: ${a[0]._d.file} › ${a[0]._d.job} (${a.length} boxes, same runner)`));c.append(f)});
+  c.append(svg);
+  const wire=(d,k)=>{const p=document.createElementNS(NS,'path');p.setAttribute('d',d);p.setAttribute('class','wire '+k);svg.append(p)};
+  s.stages.forEach(i=>{
+    const st=stateOf(i,fr),cls=i.outcome==='skipped'?'off':(st.c==='run'||st.c==='wait')?'run':st.c==='pending'?'':'ok';
+    const ty=i._y+58,tx=i._x;
+    if(!(i.after||[]).length){const sy=190,mx=X0+6;wire(`M${X0-70} ${sy}H${mx}V${ty}H${tx}`,cls);return}
+    i.after.forEach(a=>{const p=L.by[a],sx=p._x+W,sy=p._y+58,mx=tx-36;
+      if(i._c-p._c===1)wire(`M${sx} ${sy}H${mx}V${ty}H${tx}`,cls);
+      else{const ch=p._bot+LG/2-8;wire(`M${sx} ${sy}H${sx+18}V${ch}H${mx}V${ty}H${tx}`,cls)}})});
+  const g=E('div','trig');g.style.cssText=`left:30px;top:${Y0}px;width:${X0-100}px`;
+  const top=E('div','top');top.append(E('b','',s.trigger.title),E('div','mute',TRIG[s.trigger.type]));
+  const low=E('div','low');const kv=(k,v)=>{if(v){low.append(E('i','',k));const d=E('div');d.textContent=v;low.append(d)}};
+  low.append(E('i','','Starts in'));const ch=E('span','chip',s.trigger.entry);ch.style.setProperty('--fc',FC(s.trigger.entry));low.append(ch);
+  kv('Branch / ref',s.trigger.ref);(s.trigger.inputs||[]).forEach((v,n)=>kv(n?'':'Inputs and switches',v));
+  g.append(top,low);c.append(g);
+  s.stages.forEach(i=>{
+    const st=stateOf(i,fr),d=i._d,b=E('button','card '+st.c);b.style.cssText=`left:${i._x}px;top:${i._y}px;width:${W}px;height:${i._h}px`;
+    const nm=i.name||d.name,hd=E('span','hd');hd.style.display='block';
+    hd.append(E('span','nm',nm),E('span','stt',st.c==='bad'&&i.outcome==='rejected'?'✖ Rejected':st.c==='skip'&&i.outcome==='canceled'?'⊘ Canceled':LBL[st.c]));
+    const fc=E('span','chip',d.file);fc.style.setProperty('--fc',FC(d.file));hd.append(fc,E('span','jb','job: '+d.job+(i.via&&i.via!==d.file?'  ·  called by '+i.via:'')));
+    b.append(hd);
+    d.tasks.forEach((t,k)=>{const r=E('span','tk '+st.t[k]);r.append(E('span','ic',IC[st.t[k]]),E('span','',t.t));r.title=t.t+(t.if?' ('+t.if+')':'');b.append(r)});
+    if(i.approval){const q=E('span','gate');q.title=i.approval;q.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="5" r="2.8"/><path d="M2.5 14c.4-3.4 2.6-5 5.5-5s5.1 1.6 5.5 5"/></svg>';b.append(q)}
+    b.setAttribute('aria-label',`${nm}, ${d.file}, ${LBL[st.c]}`);b.dataset.id=i.id;b.onclick=()=>onPick(i);c.append(b)});
+  const z=E('div','sizer');z.append(c);host.replaceChildren(z);
+  const av=host.clientWidth||1100,k=fit?Math.max(Math.min(1,(av-4)/L.w),view==='all'?.3:.62):1;
+  c.style.transform=`scale(${k})`;z.style.width=L.w*k+'px';z.style.height=L.h*k+'px';return k;
+}
+function caption(s,L,[w,t]){
+  if(w===-1)return[s.title,`${TRIG[s.trigger.type]}: ${s.trigger.title}. The run starts in ${s.trigger.entry}.`];
+  if(w===L.waves)return['Result',s.result];
+  const m=s.stages.filter(i=>i._c===w);
+  if(t===-1)return['Waiting for approval',m.filter(i=>i.approval).map(i=>(i.name||i._d.name)+': '+i.approval).join(' ')];
+  return[m.map(i=>(i.name||i._d.name)+' ['+i._d.file+']').join('  +  '),m.map(i=>i.note||(i.outcome==='skipped'?(i.name||i._d.name)+' is skipped.':i._d.summary)).join(' ')];
+}
+function detail(i){
+  const d=i._d,a=E('aside');a.append(E('h3','',(i.name||d.name)));
+  a.append(E('p','',d.summary+(i.note?' In this scenario: '+i.note:'')));
+  const p=E('p','mute',`File: .github/workflows/${d.file} · job: ${d.job}${d.meta?' · '+d.meta:''}${i.approval?' · approval: '+i.approval:''}`);a.append(p,tasks(d,i));return a;
+}
+function tasks(d,i){
+  const t=E('table'),h=E('tr');['Task','What it runs','YAML step(s) and line','Condition'].concat(i?['In this scenario']:[]).forEach(x=>h.append(E('th','',x)));t.append(h);
+  d.tasks.forEach((k,n)=>{const r=E('tr');r.append(E('td','',k.t),E('td','',k.do));const td=E('td');k.steps.forEach((x,j)=>{const q=E('div');q.append(E('code','',x+'  L'+k.lines[j]));td.append(q)});r.append(td,E('td','',k.if||'always in order'));
+    if(i)r.append(E('td','',{ok:'Runs',bad:'Fails',skip:'Skipped'}[taskEnd(i,n)]));t.append(r)});return t;
+}
+function legend(){const l=E('div','lg');[['✓','succeeded'],['●','in progress'],['✕','failed'],['–','skipped in this scenario'],['○','not started'],['◯ person','manual approval (GitHub environment)'],['[ - - ]','dashed frame: boxes of one YAML job']].forEach(([a,b])=>{const s=E('span');s.append(E('b','',a+' '),b);l.append(s)});return l}
+function show(reset){
+  const s=DATA.scenarios[sc],sec=$('#sec');
+  if(reset){stop();pos=0;sel=null;cur={s,L:layout(s)};cur.F=frames(s,cur.L);pos=cur.F.length-1;
+    sec.className='';sec.replaceChildren();
+    const ctl=E('div','ctl'),B=(t,f,id)=>{const b=E('button','',t);b.onclick=f;if(id)b.id=id;ctl.append(b)};
+    B('▶ Play',play,'pl');B('⏮ Start',()=>{stop();pos=0;show()});B('◀ Prev',()=>go(-1));B('Next ▶',()=>go(1));B('Next stage ⏭',()=>{stop();const w=cur.F[pos][0];while(pos<cur.F.length-1&&cur.F[pos][0]===w)pos++;show()});B('Final state',()=>{stop();pos=cur.F.length-1;show()});B('Fit / 100%',()=>{fit=!fit;show()});ctl.append(E('span','pos'));
+    const cap=E('div','cap');cap.setAttribute('aria-live','polite');
+    const v=E('div','view');v.id='v';v.tabIndex=0;v.setAttribute('aria-label','Pipeline diagram');
+    sec.append(E('h3','',s.title),E('p','desc',s.desc),ctl,cap,v,legend(),E('div','dt'),E('p','mute',`As of ${DATA.asOf}. Source: ${DATA.source}. Click a box to see its tasks, YAML steps and line numbers.`));
+  }
+  const {L,F}=cur,v=$('#v'),sl=v.scrollLeft,stp=v.scrollTop,foc=document.activeElement?.dataset?.id;
+  const k=draw(s,L,F[pos],v,i=>{sel=i;$('.dt').replaceChildren(detail(i))});v.scrollLeft=sl;v.scrollTop=stp;
+  if(foc)v.querySelector(`[data-id="${foc}"]`)?.focus({preventScroll:true});
+  const [a,b]=caption(s,L,F[pos]);$('.cap').replaceChildren(E('b','',a),E('span','',b));
+  $('.pos').textContent=`Step ${pos+1} of ${F.length}`;
+  const act=s.stages.filter(i=>i._c===F[pos][0]);
+  if(act.length&&!reset){const x=act[0]._x*k;if(x<v.scrollLeft+20||x+W*k>v.scrollLeft+v.clientWidth-20)v.scrollLeft=Math.max(0,x-v.clientWidth/3);const y=act[0]._y*k;if(act.length===1&&(y<v.scrollTop||y+120>v.scrollTop+v.clientHeight))v.scrollTop=Math.max(0,y-60)}
+  $('#pl').textContent=timer?'⏸ Pause':'▶ Play';
+  history.replaceState(null,'',`#scene=${sc+1}&step=${pos+1}`);
+}
+function go(n){stop();pos=Math.max(0,Math.min(cur.F.length-1,pos+n));show()}
+function stop(){clearTimeout(timer);timer=null}
+function play(){if(timer){stop();show();return}if(pos>=cur.F.length-1)pos=0;
+  const tick=()=>{if(pos>=cur.F.length-1){stop();show();return}pos++;timer=setTimeout(tick,cur.F[pos][1]===-1?2600:still?1800:cur.F[pos][1]===0?1900:850);show()};
+  timer=setTimeout(tick,1300);show()}
+function showAll(){stop();const sec=$('#sec');sec.className='all';sec.replaceChildren(E('h3','','All scenarios, final state'),legend());
+  DATA.scenarios.forEach((s,n)=>{const d=E('div','allitem');d.append(E('h3','',(n+1)+'. '+s.title),E('p','desc',s.desc));const v=E('div','view');d.append(v,E('p','desc','Result: '+s.result));sec.append(d);const L=layout(s);draw(s,L,[L.waves,0],v,()=>{view='one';sc=n;render()})})}
+function showFiles(){stop();const sec=$('#sec');sec.className='';sec.replaceChildren(E('h3','','YAML guide: every workflow file, job and task'));
+  FN.forEach(f=>{const x=DATA.files[f],d=E('details');d.open=true;const s=E('summary'),c=E('span','chip',f);c.style.setProperty('--fc',FC(f));s.append(c,' '+x.role);d.append(s,E('p','mute','Starts on: '+x.triggers.join('; ')+(x.calls&&x.calls.length?'. Calls: '+x.calls.join(', '):'')));
+    Object.values(DATA.stages).filter(g=>g.file===f).forEach(g=>{const h=E('p');h.append(E('b','',g.name),E('span','mute',`  job: ${g.job}${g.meta?' · '+g.meta:''}`));d.append(h,E('p','',g.summary),tasks(g))});
+    const u=DATA.scenarios.filter(q=>q.trigger.entry===f||q.stages.some(i=>DATA.stages[i.stage].file===f)).map(q=>q.title);d.append(E('p','mute','Seen in: '+u.join(' | ')));sec.append(d)})}
+function render(){
+  $('#views').replaceChildren();[['one','Pipeline'],['all','All scenarios'],['files','YAML guide']].forEach(([k,t])=>{const b=E('button','',t);b.setAttribute('role','tab');b.setAttribute('aria-selected',view===k);b.onclick=()=>{view=k;render()};$('#views').append(b)});
+  const th=E('button','','Theme');th.onclick=()=>{const r=document.documentElement,d=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.dataset.theme=d==='dark'?'light':'dark'};$('#views').append(E('span','sp'),th);
+  const nav=$('#nav');nav.replaceChildren();let g='';DATA.scenarios.forEach((s,n)=>{if(s.group!==g){g=s.group;nav.append(E('h2','',g))}const b=E('button','',(n+1)+'. '+s.title);b.setAttribute('aria-current',view==='one'&&n===sc);b.onclick=()=>{view='one';sc=n;render()};nav.append(b)});
+  view==='one'?show(true):view==='all'?showAll():showFiles();
+}
+document.addEventListener('keydown',e=>{if(view!=='one'||e.ctrlKey||e.metaKey||e.altKey||/^(BUTTON|SUMMARY)$/.test(e.target.tagName)&&e.key===' ')return;
+  if(e.key==='ArrowRight'){go(1);e.preventDefault()}else if(e.key==='ArrowLeft'){go(-1);e.preventDefault()}else if(e.key===' '){play();e.preventDefault()}});
+addEventListener('resize',()=>{if(view==='one')show();else if(view==='all')showAll()});
+$('#h').textContent=DATA.title;$('#sub').textContent=DATA.subtitle;
+const q=new URLSearchParams(location.hash.slice(1));
+if(q.get('theme'))document.documentElement.dataset.theme=q.get('theme');
+if(q.get('view'))view=q.get('view');sc=Math.max(0,Math.min(DATA.scenarios.length-1,(+q.get('scene')||1)-1));const st0=+q.get('step');render();
+if(view==='one'&&st0){pos=Math.max(0,Math.min(cur.F.length-1,st0-1));show()}
+</script>
+</body>
+</html>

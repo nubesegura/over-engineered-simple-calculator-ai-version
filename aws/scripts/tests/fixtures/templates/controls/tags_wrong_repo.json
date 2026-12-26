@@ -1,0 +1,16 @@
+{
+  "Parameters": {
+    "EnvironmentType": "dev",
+    "TagTeamOwner": "nube-segura",
+    "TagProjectName": "over-engineered-calculator",
+    "TagAppName": "ai-calculator",
+    "TagRepoName": "other-repository"
+  },
+  "Tags": {
+    "team-owner": "nube-segura",
+    "project-name": "over-engineered-calculator",
+    "app-name": "ai-calculator",
+    "repo-name": "other-repository",
+    "env-type": "dev"
+  }
+}

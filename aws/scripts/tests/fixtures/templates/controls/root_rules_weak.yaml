@@ -1,0 +1,21 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Planted defect, root Rules that leave out most prod assertions and the dev web ACL one
+Parameters:
+  EnvironmentType:
+    Type: String
+  TableDeletionProtection:
+    Type: String
+Rules:
+  CustomDomainInputs:
+    RuleCondition: !Equals [!Ref EnvironmentType, dev]
+    Assertions:
+      - Assert: !Equals [!Ref TableDeletionProtection, "false"]
+  ProdInvariants:
+    RuleCondition: !Equals [!Ref EnvironmentType, prod]
+    Assertions:
+      - Assert: !Equals [!Ref TableDeletionProtection, "true"]
+  DevInvariants:
+    RuleCondition: !Equals [!Ref EnvironmentType, dev]
+    Assertions:
+      - Assert: !Equals [!Ref TableDeletionProtection, "false"]
+      - Assert: !Equals [!Ref EnvironmentType, dev]

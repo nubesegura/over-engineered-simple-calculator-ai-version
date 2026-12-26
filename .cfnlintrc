@@ -1,0 +1,5 @@
+# cfn-lint configuration read by cfn-lint and by sam validate --lint when run from the repository root.
+# W3002 is the only ignored rule: the root template holds local TemplateURL paths on purpose (sam package uploads
+# the nested templates and rewrites them). Templates never carry lint or scan ignores of their own.
+ignore_checks:
+  - W3002

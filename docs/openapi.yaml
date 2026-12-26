@@ -1,0 +1,552 @@
+openapi: 3.0.3
+info:
+  title: Natural-Language Calculator API
+  description: |
+    Over-engineered natural-language calculator backend comparing tool-assisted (Flow A) and model-only (Flow B)
+    execution using AWS Bedrock and Amazon Nova 2 Lite.
+
+    Errors raised by the function carry a message from its English and Spanish catalogue: Spanish for the number
+    format hints of a Spanish sentence and for errors found after the model has read a Spanish sentence, English
+    otherwise (the guardrail refusal is always English). Errors raised by API Gateway have the same shape with a
+    fixed English message. Any other rejection by API Gateway, including one by a web application firewall, keeps
+    its own 4xx status with code INVALID_INPUT; any other gateway failure has code INTERNAL_ERROR.
+
+    CORS: only the configured web origins are allowed, never a wildcard. The function returns the CORS headers
+    when the request origin is one of them. The preflight and the errors raised by API Gateway always name the
+    first configured origin.
+  version: 0.1.0
+servers:
+  - url: https://ai.{domain}
+    description: Regional custom domain (the default execute-api endpoint is disabled)
+    variables:
+      domain:
+        default: example.com
+        description: Base web domain
+
+paths:
+  /calculate:
+    post:
+      summary: Interpret arithmetic sentence and calculate answer
+      description: Accepts a natural language arithmetic sentence (in English or Spanish) and executes calculation via either deterministic tool (Flow A) or foundation model (Flow B).
+      operationId: calculate
+      security:
+        - CognitoAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CalculateRequest'
+      responses:
+        '200':
+          description: Successful calculation response
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+            Access-Control-Allow-Methods:
+              $ref: '#/components/headers/AllowMethods'
+            Access-Control-Allow-Headers:
+              $ref: '#/components/headers/AllowHeaders'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalculateResponse'
+              examples:
+                tool:
+                  value:
+                    answer: '12.5 times 4 is 50.'
+                    answer_source: model
+                    language: en
+                    mode: tool
+                    request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                    calculation:
+                      a: '12.5'
+                      b: '4'
+                      operation: mul
+                      result: '50'
+                model:
+                  value:
+                    answer: '12.5 times 4 is 50.'
+                    answer_source: model
+                    language: en
+                    mode: model
+                    request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+        '400':
+          description: The body does not match the request schema, or the sentence is blank or holds control characters.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+            Access-Control-Allow-Methods:
+              $ref: '#/components/headers/AllowMethods'
+            Access-Control-Allow-Headers:
+              $ref: '#/components/headers/AllowHeaders'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                fromFunction:
+                  value:
+                    error:
+                      code: INVALID_INPUT
+                      message: 'Invalid request payload or schema.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                fromGateway:
+                  value:
+                    error:
+                      code: INVALID_INPUT
+                      message: 'The request body is not valid.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+        '401':
+          description: No token, an expired or invalid token, not an ID token, or a token of another app client.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+            Access-Control-Allow-Methods:
+              $ref: '#/components/headers/AllowMethods'
+            Access-Control-Allow-Headers:
+              $ref: '#/components/headers/AllowHeaders'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                fromGateway:
+                  value:
+                    error:
+                      code: UNAUTHORIZED
+                      message: 'Authentication is required or the token is not valid.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                fromFunction:
+                  value:
+                    error:
+                      code: UNAUTHORIZED
+                      message: 'Missing or invalid authorization token.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+        '413':
+          description: The payload is over the API Gateway size limit. A body over 4096 characters and under that limit is answered with 400.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+            Access-Control-Allow-Methods:
+              $ref: '#/components/headers/AllowMethods'
+            Access-Control-Allow-Headers:
+              $ref: '#/components/headers/AllowHeaders'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                fromGateway:
+                  value:
+                    error:
+                      code: INVALID_INPUT
+                      message: 'The request is too large.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+        '422':
+          description: The sentence cannot be calculated, or the guardrail blocked the sentence or the answer.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+            Access-Control-Allow-Methods:
+              $ref: '#/components/headers/AllowMethods'
+            Access-Control-Allow-Headers:
+              $ref: '#/components/headers/AllowHeaders'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                numberFormat:
+                  value:
+                    error:
+                      code: UNPARSEABLE_SENTENCE
+                      message: 'Detected comma decimal (e.g. ''3,5''). This API requires dot for decimal numbers (e.g. ''3.5'').'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                unsupported:
+                  value:
+                    error:
+                      code: UNSUPPORTED_REQUEST
+                      message: 'The request or operation is not supported. Supported operations are add, subtract, multiply, and divide in English or Spanish.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                otherLanguage:
+                  value:
+                    error:
+                      code: UNSUPPORTED_REQUEST
+                      message: 'Only English and Spanish are supported. / Solo se admiten inglés y español.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                operand:
+                  value:
+                    error:
+                      code: INVALID_OPERAND
+                      message: 'An operand is invalid, non-finite, or exceeds the maximum precision limit of 15 decimal places.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                divisionByZero:
+                  value:
+                    error:
+                      code: DIVISION_BY_ZERO
+                      message: 'Division by zero is not permitted.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                resultRange:
+                  value:
+                    error:
+                      code: RESULT_OUT_OF_RANGE
+                      message: 'Calculation result exceeds maximum allowed magnitude.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                guardrail:
+                  value:
+                    error:
+                      code: GUARDRAIL_INTERVENED
+                      message: 'The supplied input violates the content policies and therefore will not be processed.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+        '429':
+          description: Stage throttle (1 request per second, burst of 2), per-user limit (3 requests in one second, 100 per UTC day), or the quota could not be checked.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+            Access-Control-Allow-Methods:
+              $ref: '#/components/headers/AllowMethods'
+            Access-Control-Allow-Headers:
+              $ref: '#/components/headers/AllowHeaders'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                fromFunction:
+                  value:
+                    error:
+                      code: THROTTLED
+                      message: 'Rate limit or daily quota exceeded. Please slow down and try again later.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                fromGateway:
+                  value:
+                    error:
+                      code: THROTTLED
+                      message: 'Too many requests. Try again shortly.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+        '500':
+          description: Unexpected failure.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+            Access-Control-Allow-Methods:
+              $ref: '#/components/headers/AllowMethods'
+            Access-Control-Allow-Headers:
+              $ref: '#/components/headers/AllowHeaders'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                fromFunction:
+                  value:
+                    error:
+                      code: INTERNAL_ERROR
+                      message: 'An internal server error occurred.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                fromGateway:
+                  value:
+                    error:
+                      code: INTERNAL_ERROR
+                      message: 'The service could not complete the request.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+        '502':
+          description: The calculation tool, the gateway or the model call failed, or the function gave API Gateway no valid answer.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+            Access-Control-Allow-Methods:
+              $ref: '#/components/headers/AllowMethods'
+            Access-Control-Allow-Headers:
+              $ref: '#/components/headers/AllowHeaders'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                tool:
+                  value:
+                    error:
+                      code: TOOL_FAILURE
+                      message: 'Calculation tool execution failed.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                model:
+                  value:
+                    error:
+                      code: MODEL_FAILURE
+                      message: 'Foundation model invocation or structured output parsing failed.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                fromGateway:
+                  value:
+                    error:
+                      code: INTERNAL_ERROR
+                      message: 'The service could not complete the request.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+        '503':
+          description: The model service throttled the call.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+            Access-Control-Allow-Methods:
+              $ref: '#/components/headers/AllowMethods'
+            Access-Control-Allow-Headers:
+              $ref: '#/components/headers/AllowHeaders'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                throttled:
+                  value:
+                    error:
+                      code: MODEL_THROTTLED
+                      message: 'Upstream foundation model capacity is temporarily throttled.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+        '504':
+          description: The request did not finish within its 25 second budget, or within the API Gateway integration timeout.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+            Access-Control-Allow-Methods:
+              $ref: '#/components/headers/AllowMethods'
+            Access-Control-Allow-Headers:
+              $ref: '#/components/headers/AllowHeaders'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                fromFunction:
+                  value:
+                    error:
+                      code: UPSTREAM_TIMEOUT
+                      message: 'Upstream service invocation timed out. Please try again later.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+                fromGateway:
+                  value:
+                    error:
+                      code: UPSTREAM_TIMEOUT
+                      message: 'The service took too long to answer.'
+                      request_id: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+
+    options:
+      summary: CORS preflight
+      description: Returns the preflight access control headers. No authentication.
+      operationId: corsPreflight
+      responses:
+        '200':
+          description: CORS preflight parameters
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+            Access-Control-Allow-Methods:
+              schema:
+                type: string
+                example: 'POST,OPTIONS'
+            Access-Control-Allow-Headers:
+              schema:
+                type: string
+                example: 'Content-Type,Authorization'
+            Access-Control-Max-Age:
+              schema:
+                type: string
+                example: '600'
+        '429':
+          description: Stage throttle, which also applies to the preflight.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AllowOrigin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    CognitoAuth:
+      type: apiKey
+      name: Authorization
+      in: header
+      description: Cognito user pool ID token (not an access token) of the web page app client
+
+  headers:
+    AllowOrigin:
+      description: One configured web origin, never a wildcard
+      schema:
+        type: string
+        example: 'https://www.example.com'
+    AllowMethods:
+      description: Sent by the function with an allowed request origin
+      schema:
+        type: string
+        example: 'POST, OPTIONS'
+    AllowHeaders:
+      description: Sent by the function with an allowed request origin
+      schema:
+        type: string
+        example: 'Content-Type, Authorization'
+    Vary:
+      description: Sent by the function
+      schema:
+        type: string
+        example: Origin
+
+  schemas:
+    CalculateRequest:
+      type: object
+      required:
+        - sentence
+        - mode
+      additionalProperties: false
+      properties:
+        sentence:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: |
+            Arithmetic sentence with two operands, in English or Spanish, numbers in digits or words. Dot for
+            decimals and comma for thousands in both languages. Operands and result up to 1e15, operands up to
+            15 decimal places. Blank sentences and control characters other than tab and line breaks are refused.
+          example: 'What is 12.5 times 4?'
+        mode:
+          type: string
+          enum:
+            - tool
+            - model
+          description: Execution flow mode (tool for Flow A, model for Flow B)
+          example: 'tool'
+
+    CalculationDetails:
+      type: object
+      required:
+        - a
+        - b
+        - operation
+        - result
+      properties:
+        a:
+          type: string
+          description: First operand formatted as decimal string
+          example: '12.5'
+        b:
+          type: string
+          description: Second operand formatted as decimal string
+          example: '4'
+        operation:
+          type: string
+          enum:
+            - add
+            - sub
+            - mul
+            - div
+          example: 'mul'
+        result:
+          type: string
+          description: Calculation result formatted as decimal string
+          example: '50'
+
+    CalculateResponse:
+      type: object
+      description: calculation is present in Flow A only
+      required:
+        - answer
+        - answer_source
+        - language
+        - mode
+        - request_id
+      properties:
+        answer:
+          type: string
+          description: Natural language answer worded in the detected input language
+          example: '12.5 times 4 is 50.'
+        answer_source:
+          type: string
+          enum:
+            - model
+            - template
+          description: Source of the answer wording. template only in Flow A, when the model sentence did not state the calculated result
+          example: 'model'
+        language:
+          type: string
+          enum:
+            - en
+            - es
+          description: Detected input and output language
+          example: 'en'
+        mode:
+          type: string
+          enum:
+            - tool
+            - model
+          example: 'tool'
+        request_id:
+          type: string
+          format: uuid
+          description: Unique correlation identifier for tracing
+          example: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+        calculation:
+          $ref: '#/components/schemas/CalculationDetails'
+
+    ErrorDetail:
+      type: object
+      required:
+        - code
+        - message
+        - request_id
+      properties:
+        code:
+          type: string
+          description: Machine-readable error code
+          enum:
+            - INVALID_INPUT
+            - UNAUTHORIZED
+            - UNPARSEABLE_SENTENCE
+            - UNSUPPORTED_REQUEST
+            - INVALID_OPERAND
+            - DIVISION_BY_ZERO
+            - RESULT_OUT_OF_RANGE
+            - GUARDRAIL_INTERVENED
+            - THROTTLED
+            - INTERNAL_ERROR
+            - TOOL_FAILURE
+            - MODEL_FAILURE
+            - MODEL_THROTTLED
+            - UPSTREAM_TIMEOUT
+          example: 'UNPARSEABLE_SENTENCE'
+        message:
+          type: string
+          description: Safe human-readable error description
+          example: 'The sentence could not be parsed as an arithmetic expression.'
+        request_id:
+          type: string
+          format: uuid
+          example: 'c4b8e21a-4d7a-4299-813c-7464a9ef1203'
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'

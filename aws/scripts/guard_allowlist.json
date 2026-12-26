@@ -1,0 +1,39 @@
+{
+  "description": "Closed allow-list of the change set guard. Every entry names the nested stack (scope) where it applies. pairedRemovals: a Remove passes only when an Add of the same entry is in the same nested change set (a new generation replaces the old one). replacements: one stateless resource may be replaced in place (Modify with Replacement True); its Remove is never allowed. devOnlyReplacements: the AgentCore resources whose properties force a replacement; they pass only for the dev root and are refused in prod. Anything else is refused and left to the owner.",
+  "pairedRemovals": [
+    {
+      "scope": "ApiStack",
+      "type": "AWS::ApiGateway::Deployment",
+      "idPattern": "^RestApiDeployment[0-9a-f]{10}$"
+    },
+    {
+      "scope": "AgentStack",
+      "type": "AWS::Bedrock::GuardrailVersion",
+      "idPattern": "^GuardrailVersion(V[0-9]+)?$"
+    }
+  ],
+  "replacements": [
+    {
+      "scope": "ApiStack",
+      "type": "AWS::WAFv2::WebACLAssociation",
+      "idPattern": "^WebAclAssociation$"
+    }
+  ],
+  "devOnlyReplacements": [
+    {
+      "scope": "AgentStack",
+      "type": "AWS::BedrockAgentCore::Harness",
+      "idPattern": "^Harness$"
+    },
+    {
+      "scope": "AgentStack",
+      "type": "AWS::BedrockAgentCore::HarnessEndpoint",
+      "idPattern": "^HarnessEndpoint$"
+    },
+    {
+      "scope": "AgentStack",
+      "type": "AWS::BedrockAgentCore::GatewayTarget",
+      "idPattern": "^GatewayTarget$"
+    }
+  ]
+}

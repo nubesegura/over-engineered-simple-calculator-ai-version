@@ -1,0 +1,5 @@
+# Configuration of the repository scripts tests. Ruff: ruff.toml. The scripts are not type-checked.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

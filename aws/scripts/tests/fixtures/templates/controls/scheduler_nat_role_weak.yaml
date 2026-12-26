@@ -1,0 +1,45 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Planted defect, a NAT function role that can create, tag and delete any NAT gateway and any route
+Resources:
+  NatSchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: iamr-nat-fnc
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: weak
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Everything
+                Effect: Allow
+                Action: ec2:*
+                Resource: "*"
+              - Sid: CreateAnyNatGateway
+                Effect: Allow
+                Action: ec2:CreateNatGateway
+                Resource: "*"
+              - Sid: TagAnything
+                Effect: Allow
+                Action: ec2:CreateTags
+                Resource: "*"
+              - Sid: DeleteAnyNatGateway
+                Effect: Allow
+                Action: ec2:DeleteNatGateway
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:natgateway/*"
+              - Sid: AnyRoute
+                Effect: Allow
+                Action:
+                  - ec2:CreateRoute
+                  - ec2:DeleteRoute
+                Resource: "*"
+              - Sid: Logs
+                Effect: Allow
+                Action: logs:*
+                Resource: "*"

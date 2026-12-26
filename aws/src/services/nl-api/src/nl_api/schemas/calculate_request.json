@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "CalculateRequest",
+  "type": "object",
+  "required": [
+    "sentence",
+    "mode"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "sentence": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Natural language arithmetic sentence in English or Spanish"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "tool",
+        "model"
+      ],
+      "description": "Execution flow mode (tool for Flow A, model for Flow B)"
+    }
+  }
+}
