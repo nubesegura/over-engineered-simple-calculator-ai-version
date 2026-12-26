@@ -527,6 +527,7 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Id: DeadLetterQueuePolicy
+        # Two statements with one condition: SQS accepts at most 7 actions per statement.
         Statement:
           - Sid: DenyInsecureTransport
             Effect: Deny
@@ -537,10 +538,19 @@ Resources:
               - sqs:ReceiveMessage
               - sqs:DeleteMessage
               - sqs:ChangeMessageVisibility
+              - sqs:PurgeQueue
+            Resource: !GetAtt DeadLetterQueue.Arn
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+          - Sid: DenyInsecureTransportManagement
+            Effect: Deny
+            Principal:
+              AWS: "*"
+            Action:
               - sqs:GetQueueAttributes
               - sqs:GetQueueUrl
               - sqs:SetQueueAttributes
-              - sqs:PurgeQueue
               - sqs:ListDeadLetterSourceQueues
             Resource: !GetAtt DeadLetterQueue.Arn
             Condition:

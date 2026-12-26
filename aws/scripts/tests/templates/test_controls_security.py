@@ -340,6 +340,9 @@ def queue_violations(template: Template) -> list[str]:
     )
     if props(policies["DeadLetterQueuePolicy"]).get("Queues") != [{"Ref": "DeadLetterQueue"}]:
         problems.append("DeadLetterQueuePolicy: does not attach to DeadLetterQueue")
+    document = props(policies["DeadLetterQueuePolicy"]).get("PolicyDocument") or {}
+    if any(len(as_list(s.get("Action"))) > 7 for s in statements(document)):
+        problems.append("DeadLetterQueuePolicy: a statement holds more than 7 actions (SQS limit)")
     return problems
 
 
@@ -348,12 +351,13 @@ def _resource_policy_problems(label: str, properties: dict[str, Any], *denied_ac
     problems: list[str] = []
     found = statements(properties.get("PolicyDocument") or {})
     denies = [s for s in found if s.get("Effect") == "Deny"]
-    if not any(
-        _condition_value(s, "Bool", "aws:SecureTransport") == "false"
-        and set(as_list(s.get("Action"))) == set(denied_actions)
-        and _principal(s).get("AWS") == "*"
+    covered = {
+        action
         for s in denies
-    ):
+        if _condition_value(s, "Bool", "aws:SecureTransport") == "false" and _principal(s).get("AWS") == "*"
+        for action in as_list(s.get("Action"))
+    }
+    if covered != set(denied_actions):
         problems.append(f"{label}: no TLS-only deny statement for {list(denied_actions)}")
     for statement in found:
         if statement.get("Effect") != "Allow":
