@@ -1,6 +1,6 @@
 name: Destroy DEV
 
-# Manual teardown of the dev environment of this repository. The safety is inside the workflow:
+# Manual teardown of the dev environment of this repository, run from develop. The safety is inside the workflow:
 #   1. mode "plan" is the default: it only lists what would be destroyed, nothing is touched;
 #   2. mode "destroy" needs the repository name typed in "confirm";
 #   3. it runs only from develop (the dev branch) with the dev GitHub environment and the dev AWS account;
