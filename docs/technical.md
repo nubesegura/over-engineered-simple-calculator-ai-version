@@ -177,7 +177,9 @@ Guards:
 
 - **Change set guard.** Additions and in-place modifications pass. Removals and replacements are refused, except the
   paired replacement of API deployments and guardrail versions, the replacement of the web ACL association and, in dev
-  only, the replacement of the harness, its endpoint and the gateway target.
+  only, the replacement of the harness, its endpoint and the gateway target. In every environment, a conditional
+  replacement of the harness endpoint or log group passes when the only property that could force it is the listed one
+  (`HarnessId` or `LogGroupName`, compared by name) and the same change set updates the harness in place.
 - **One change at a time** per environment: deploy and destroy share a concurrency group.
 - **Night window (dev):** no deployment starts within 90 minutes before the NAT off time, and no destroy within 150
   minutes before the NAT on time.

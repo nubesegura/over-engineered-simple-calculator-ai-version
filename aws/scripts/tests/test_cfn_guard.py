@@ -80,6 +80,77 @@ def test_remove_of_a_protected_kind_and_unknown_entries_are_refused(allowlist: A
     assert len(resource_violations(changes, "ApiStack", allowlist)) == 2
 
 
+ENDPOINT = "AWS::BedrockAgentCore::HarnessEndpoint"
+LOG_GROUP = "AWS::Logs::LogGroup"
+ENDPOINT_CHANGE = change("Modify", "HarnessEndpoint", ENDPOINT, "Conditional", ("HarnessId",))
+LOG_GROUP_CHANGE = change("Modify", "HarnessLogGroup", LOG_GROUP, "Conditional", ("LogGroupName",))
+PARENT = change("Modify", "Harness", HARNESS)
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_dependents_of_an_updated_harness_pass(allowlist: AllowList, env: str) -> None:
+    changes = [PARENT, ENDPOINT_CHANGE, LOG_GROUP_CHANGE]
+    assert resource_violations(changes, "AgentStack", allowlist, env) == []
+
+
+@pytest.mark.parametrize(
+    "parent",
+    [
+        None,
+        change("Modify", "Harness", HARNESS, "True"),
+        change("Modify", "Harness", HARNESS, "Conditional"),
+        change("Remove", "Harness", HARNESS),
+        change("Add", "Harness", HARNESS),
+        change("Modify", "Harness", "AWS::Lambda::Function"),
+    ],
+    ids=["absent", "replaced", "conditional", "removed", "added", "other-type"],
+)
+def test_dependents_are_refused_unless_the_harness_is_updated_in_place(
+    allowlist: AllowList, parent: dict[str, Any] | None
+) -> None:
+    changes = [ENDPOINT_CHANGE, LOG_GROUP_CHANGE, *([parent] if parent else [])]
+    refused = "\n".join(resource_violations(changes, "AgentStack", allowlist, env="dev"))
+    assert "Conditional: AgentStack/HarnessEndpoint " in refused
+    assert "Conditional: AgentStack/HarnessLogGroup " in refused
+
+
+@pytest.mark.parametrize(
+    ("scope", "logical", "kind", "causes"),
+    [
+        ("AgentStack", "HarnessEndpoint", ENDPOINT, ("EndpointName",)),
+        ("AgentStack", "HarnessEndpoint", ENDPOINT, ("HarnessId", "EndpointName")),
+        ("AgentStack", "HarnessLogGroup", LOG_GROUP, ()),
+        ("ApiStack", "HarnessLogGroup", LOG_GROUP, ("LogGroupName",)),
+        ("AgentStack", "OtherLogGroup", LOG_GROUP, ("LogGroupName",)),
+    ],
+    ids=["other-cause", "extra-cause", "no-cause", "other-scope", "other-resource"],
+)
+def test_conditional_replacement_outside_the_entry_is_refused(
+    allowlist: AllowList, scope: str, logical: str, kind: str, causes: tuple[str, ...]
+) -> None:
+    changes = [PARENT, change("Modify", logical, kind, "Conditional", causes)]
+    violations = resource_violations(changes, scope, allowlist, env="dev")
+    assert len(violations) == 1
+    assert violations[0].startswith(f"Modify with Replacement=Conditional: {scope}/{logical} ")
+
+
+@pytest.mark.parametrize(
+    ("logical", "kind", "cause", "env"),
+    [
+        ("HarnessEndpoint", ENDPOINT, "HarnessId", "prod"),
+        ("HarnessLogGroup", LOG_GROUP, "LogGroupName", "dev"),
+        ("HarnessLogGroup", LOG_GROUP, "LogGroupName", "prod"),
+    ],
+)
+def test_sure_replacement_of_a_dependent_is_refused(
+    allowlist: AllowList, logical: str, kind: str, cause: str, env: str
+) -> None:
+    changes = [PARENT, change("Modify", logical, kind, "True", (cause,))]
+    violations = resource_violations(changes, "AgentStack", allowlist, env)
+    assert len(violations) == 1
+    assert f"AgentStack/{logical} " in violations[0]
+
+
 class FakeGuardCfn:
     """A root change set with one nested change set; `fail_delete` makes the deletion fail."""
 
@@ -118,8 +189,17 @@ def test_change_set_that_never_settles_is_refused() -> None:
         cfn_guard.check_root_change_set(cfn, "root", "cs", lambda _: None)
 
 
-def test_unreadable_allowlist_refuses(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "content",
+    [
+        "{}",
+        '{"pairedRemovals": [], "replacements": [], "devOnlyReplacements": []}',
+        '{"pairedRemovals": [], "replacements": [], "devOnlyReplacements": [], "conditionalDependents": {}}',
+    ],
+    ids=["empty", "section-missing", "section-not-a-list"],
+)
+def test_unreadable_allowlist_refuses(tmp_path: Path, content: str) -> None:
     broken = tmp_path / "allow.json"
-    broken.write_text("{}", encoding="utf-8")
+    broken.write_text(content, encoding="utf-8")
     with pytest.raises(GuardRefusedError, match="allow-list cannot be read"):
         load_allowlist(broken)

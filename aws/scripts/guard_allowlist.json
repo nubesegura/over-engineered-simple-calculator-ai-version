@@ -1,5 +1,5 @@
 {
-  "description": "Closed allow-list of the change set guard. Every entry names the nested stack (scope) where it applies. pairedRemovals: a Remove passes only when an Add of the same entry is in the same nested change set (a new generation replaces the old one). replacements: one stateless resource may be replaced in place (Modify with Replacement True); its Remove is never allowed. devOnlyReplacements: the AgentCore resources whose properties force a replacement; they pass only for the dev root and are refused in prod. Anything else is refused and left to the owner.",
+  "description": "Closed allow-list of the change set guard. Every entry names the nested stack (scope) where it applies. pairedRemovals: a Remove passes only when an Add of the same entry is in the same nested change set (a new generation replaces the old one). replacements: one stateless resource may be replaced in place (Modify with Replacement True); its Remove is never allowed. devOnlyReplacements: the AgentCore resources whose properties force a replacement; they pass only for the dev root and are refused in prod. conditionalDependents: a Modify with Replacement Conditional passes, in every environment, only when the property that could force it is exactly cause and the same nested change set modifies the parent (parentId, parentType) with Replacement False. Anything else is refused and left to the owner.",
   "pairedRemovals": [
     {
       "scope": "ApiStack",
@@ -34,6 +34,24 @@
       "scope": "AgentStack",
       "type": "AWS::BedrockAgentCore::GatewayTarget",
       "idPattern": "^GatewayTarget$"
+    }
+  ],
+  "conditionalDependents": [
+    {
+      "scope": "AgentStack",
+      "type": "AWS::BedrockAgentCore::HarnessEndpoint",
+      "idPattern": "^HarnessEndpoint$",
+      "cause": "HarnessId",
+      "parentId": "Harness",
+      "parentType": "AWS::BedrockAgentCore::Harness"
+    },
+    {
+      "scope": "AgentStack",
+      "type": "AWS::Logs::LogGroup",
+      "idPattern": "^HarnessLogGroup$",
+      "cause": "LogGroupName",
+      "parentId": "Harness",
+      "parentType": "AWS::BedrockAgentCore::Harness"
     }
   ]
 }

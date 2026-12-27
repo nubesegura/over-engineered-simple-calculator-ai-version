@@ -9,8 +9,11 @@ and, for a replacement, the properties that force it.
 
 The only exceptions are the closed allow-list in `guard_allowlist.json`; each entry names its nested stack:
 a `Remove` paired with an `Add` of the same entry (a new generation of the API deployment or of the
-guardrail version), the replacement of the web ACL association, and the replacement of the AgentCore
-resources, which only the dev root accepts. Everything else is refused and left to the owner.
+guardrail version), the replacement of the web ACL association, the replacement of the AgentCore
+resources, which only the dev root accepts, and a `Conditional` replacement of a dependent of the
+harness, in every environment, when the only property that could force it is the listed one and the
+same nested change set modifies the parent with `Replacement` False. Everything else is refused and left
+to the owner.
 """
 
 from __future__ import annotations
@@ -61,19 +64,53 @@ class _Rule:
 
 
 @dataclass(frozen=True)
+class _Dependent(_Rule):
+    """A dependent of a parent whose `Conditional` replacement is accepted by the name of its cause."""
+
+    cause: str
+    parent_id: str
+    parent_type: str
+
+    def accepts(self, scope: str, detail: dict[str, Any], siblings: list[dict[str, Any]]) -> bool:
+        """True when the listed property is the only forcing one and the parent stays in place."""
+        return (
+            self.matches(scope, detail)
+            and _forcing_properties(detail) == {self.cause}
+            and any(
+                s.get("LogicalResourceId") == self.parent_id
+                and s.get("ResourceType") == self.parent_type
+                and s.get("Action") == "Modify"
+                and s.get("Replacement") == "False"
+                for s in siblings
+            )
+        )
+
+
+@dataclass(frozen=True)
 class AllowList:
-    """The closed allow-list: paired removals, replacements, and the replacements only dev accepts."""
+    """The closed allow-list: paired removals, replacements, dev-only replacements and dependents."""
 
     paired_removals: tuple[_Rule, ...]
     replacements: tuple[_Rule, ...]
     dev_only: tuple[_Rule, ...]
+    conditional_dependents: tuple[_Dependent, ...]
 
 
-EMPTY_ALLOWLIST = AllowList((), (), ())
+EMPTY_ALLOWLIST = AllowList((), (), (), ())
 
 
 def _rules(entries: list[dict[str, str]]) -> tuple[_Rule, ...]:
     return tuple(_Rule(e["scope"], e["type"], re.compile(e["idPattern"])) for e in entries)
+
+
+def _dependents(entries: list[dict[str, str]]) -> tuple[_Dependent, ...]:
+    keys = ("scope", "type", "idPattern", "cause", "parentId", "parentType")
+    if not isinstance(entries, list) or not all(isinstance(e[key], str) for e in entries for key in keys):
+        raise TypeError("conditionalDependents must be a list of entries with text values")
+    return tuple(
+        _Dependent(e["scope"], e["type"], re.compile(e["idPattern"]), e["cause"], e["parentId"], e["parentType"])
+        for e in entries
+    )
 
 
 def load_allowlist(path: Path = ALLOWLIST_FILE) -> AllowList:
@@ -81,7 +118,10 @@ def load_allowlist(path: Path = ALLOWLIST_FILE) -> AllowList:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return AllowList(
-            _rules(data["pairedRemovals"]), _rules(data["replacements"]), _rules(data["devOnlyReplacements"])
+            _rules(data["pairedRemovals"]),
+            _rules(data["replacements"]),
+            _rules(data["devOnlyReplacements"]),
+            _dependents(data["conditionalDependents"]),
         )
     except (OSError, ValueError, KeyError, TypeError, re.error) as exc:
         raise GuardRefusedError([f"the guard allow-list cannot be read ({type(exc).__name__})"]) from exc
@@ -98,18 +138,19 @@ def _entry(change: dict[str, Any]) -> dict[str, Any] | None:
     return detail if change.get("Type") == "Resource" and isinstance(detail, dict) else None
 
 
-def _causes(detail: dict[str, Any]) -> str:
+def _forcing_properties(detail: dict[str, Any]) -> set[str]:
     """The properties that force a replacement, from the change details (names only, never values)."""
-    names = sorted(
-        {
-            str(item["Target"].get("Name"))
-            for item in detail.get("Details", [])
-            if isinstance(item.get("Target"), dict)
-            and item["Target"].get("Attribute") == "Properties"
-            and item["Target"].get("RequiresRecreation") in ("Always", "Conditionally")
-            and item["Target"].get("Name")
-        }
-    )
+    return {
+        str(item["Target"].get("Name"))
+        for item in detail.get("Details", [])
+        if isinstance(item.get("Target"), dict)
+        and item["Target"].get("Attribute") == "Properties"
+        and item["Target"].get("RequiresRecreation") in ("Always", "Conditionally")
+    }
+
+
+def _causes(detail: dict[str, Any]) -> str:
+    names = sorted(_forcing_properties(detail))
     return f"; cause: {', '.join(names)}" if names else ""
 
 
@@ -149,6 +190,10 @@ def resource_violations(
                 if env == "dev":
                     continue
                 violations.append(f"replacement is refused outside dev: {label}{_causes(detail)}")
+                continue
+            if detail.get("Replacement") == "Conditional" and any(
+                rule.accepts(scope, detail, details) for rule in allowlist.conditional_dependents
+            ):
                 continue
             violations.append(f"Modify with Replacement={detail.get('Replacement')}: {label}{_causes(detail)}")
             continue
