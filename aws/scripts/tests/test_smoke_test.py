@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import io
+import json
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
+from test_tf_harness import Harness
+from test_tf_state_checks import BUCKET, FakeState
 
 import smoke_test
 from deploy_fakes import FakeDeployCfn
-from fakes import FakeFactory, Output
+from fakes import FakeFactory, FakeSsm, Output
 from iac_common import AWS_ROOT, ScriptError
 from mask import Masker
 from smoke_test import CurlResult, SmokeTestError
+from tf_state_checks import BUCKET_PARAMETER
 
 ORIGIN = "https://web.example.org"
 HOST = "ai.web.example.org"
@@ -147,3 +152,53 @@ def test_with_terraform_the_smoke_test_compares_the_harness_versions(capsys: pyt
     )
     assert (code, curl.commands) == (1, [])
     assert "the harness is not found" in capsys.readouterr().err
+
+
+class UnitState(FakeState):
+    """The state of the API unit: only its outputs are read."""
+
+    def __init__(self, outputs: dict[str, Any]) -> None:
+        key = "over-engineered-simple-calculator-ai-version/dev/us-east-2/edge/api/terraform.tfstate"
+        super().__init__({key: []})
+        self.outputs = outputs
+
+    def get_object(self, **kwargs: Any) -> dict[str, Any]:
+        return {"Body": io.BytesIO(json.dumps({"outputs": self.outputs, "resources": []}).encode())}
+
+
+def terraform_target(state: FakeState) -> str:
+    factory = FakeFactory(ssm=FakeSsm({BUCKET_PARAMETER: BUCKET}), s3=state)
+    return smoke_test.regional_target("dev", factory, Masker(print), AWS_ROOT, tool="terraform")
+
+
+def test_with_terraform_the_target_is_the_masked_unit_output(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert terraform_target(UnitState({"api_regional_domain_name": {"value": TARGET, "sensitive": True}})) == TARGET
+    shown = [line for line in capsys.readouterr().out.splitlines() if TARGET in line or BUCKET in line]
+    assert shown == [f"::add-mask::{BUCKET}", f"::add-mask::{TARGET}"]
+
+
+@pytest.mark.parametrize("state", [FakeState(), UnitState({})])
+def test_with_terraform_a_missing_output_fails(state: FakeState) -> None:
+    with pytest.raises(ScriptError, match="has no output api_regional_domain_name"):
+        terraform_target(state)
+
+
+def test_with_terraform_main_reaches_curl_with_the_unit_output() -> None:
+    state = UnitState({"api_regional_domain_name": {"value": TARGET}})
+    factory = FakeFactory(**{"bedrock-agentcore-control": Harness()}, ssm=FakeSsm({BUCKET_PARAMETER: BUCKET}), s3=state)
+    curl = ScriptedCurl(*passing())
+    environ = {"WEB_ORIGIN": ORIGIN, "IAC_TOOL": "terraform"}
+    assert smoke_test.main(["--env", "dev"], factory=factory, curl=curl, environ=environ) == 0
+    assert f"{HOST}:443:{TARGET}:443" in curl.commands[0]
+
+
+def test_a_domain_that_is_off_is_refused_before_it_is_masked(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    with pytest.raises(SmokeTestError, match="empty, 'None' or not a bare host name"):
+        terraform_target(UnitState({"api_regional_domain_name": {"value": "none"}}))
+    assert "::add-mask::none" not in capsys.readouterr().out

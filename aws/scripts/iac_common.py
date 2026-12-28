@@ -40,6 +40,16 @@ class Runner(Protocol):
 RUNNER_TIMEOUT_SECONDS = 1800
 LAMBDA_READ_TIMEOUT_SECONDS = 900  # the NAT scheduler waits for the gateway inside one invocation
 _ACCOUNT_ID = re.compile(r"\b\d{12}\b")
+# The logs are public: e-mail addresses, network resource ids, key ids (UUID or multi-region) and the ids of
+# guardrails, gateways, harnesses and APIs are hidden. A guardrail id has 12 letters and digits; a gateway or a
+# harness id is its name, the environment and 10 generated characters.
+_EMAIL = re.compile(r"(?<!\S)[^\s@]*@\S*")  # anchored at a word start: linear time
+_RESOURCE_ID = re.compile(
+    r"\b(?:(?:vpc|subnet|sg|sgr|eni|rtb|rtbassoc|vpce|nat|eipalloc|igw|acl|fl)-[0-9a-f]{8,}|mrk-[0-9a-f]{32}"
+    r"|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?!base64sha256\b)(?=[a-z0-9]{0,11}\d)(?=\d{0,11}[a-z])[a-z0-9]{12})\b"
+)
+_ID_IN_PATH = re.compile(r"\b((?:guardrail|gateway|harness|runtime|workload-identity|restapis)/)[^\s/:,()\"']+")
+_GENERATED_SUFFIX = re.compile(r"([-_](?:dev|prod)-)(?!AgentStack(?![A-Za-z0-9]))[A-Za-z0-9]{10}(?![A-Za-z0-9])")
 _ARN = re.compile(r"arn:aws[a-z-]*:\S*")
 _S3_URI = re.compile(r"s3://\S*")
 _S3_HTTPS_URL = re.compile(r"https?://(?:[\w.-]+\.)?s3[\w.-]*\.amazonaws\.com(?:\.cn)?\S*")
@@ -198,6 +208,12 @@ def append_lines(path: str | None, lines: Sequence[str]) -> None:
 def print_line(line: str) -> None:
     """Print one line at once: a mask command must reach the runner before any line it hides."""
     print(line, flush=True)
+
+
+def hide_ids(text: str) -> str:
+    """Hide resource ids and e-mail addresses in a line of a public log."""
+    text = _ID_IN_PATH.sub(r"\1***", _EMAIL.sub("***", text))
+    return _RESOURCE_ID.sub("***", _GENERATED_SUFFIX.sub(r"\1***", text))
 
 
 def redact(text: str, hidden: tuple[str, ...] = ()) -> str:

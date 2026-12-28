@@ -13,9 +13,9 @@ Deploy groups, in this order (limit in minutes): `platform` (25: security, netwo
 
 Per unit: saved plan, guard (`tf_guard`), apply of that same file. The plan is never printed or kept: only the
 action, address and type of each change, and the filtered error line of a failed command. `review-only` and
-destroy `plan` apply nothing. A unit that is not written yet is skipped and named. Five minutes before the limit of
-the group, Terragrunt gets one interrupt so that Terraform saves its state and releases the lock; the next run
-continues from there. A locked state stops the run: nothing is ever unlocked automatically.
+destroy `plan` apply nothing. A deploy or `review-only` needs the six units and stops when one is missing. Five
+minutes before the limit of the group, Terragrunt gets one interrupt so that Terraform saves its state and releases
+the lock; the next run continues from there. A locked state stops the run: nothing is ever unlocked automatically.
 
 Agent unit: before its plan, a `live` endpoint that exists in AWS and not in the state stops a deploy
 (`review-only` only reports it). A failed apply is planned, checked and applied once more when 15 minutes of the
@@ -52,6 +52,7 @@ from pathlib import Path
 
 from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[import-untyped]
 
+import block_pins
 import cfn_destroy
 import ensure_nat
 import tf_guard
@@ -65,6 +66,7 @@ from iac_common import (
     Sleep,
     append_lines,
     aws_error,
+    hide_ids,
     make_client_factory,
     print_line,
     redact,
@@ -75,14 +77,7 @@ from tf_state_checks import STATE_REGION, list_state_keys, managed_resources, re
 ENVIRONMENTS_ROOT = AWS_ROOT / "terraform" / "environments"
 ENV = "dev"
 REGION = "us-east-2"
-UNIT_PATHS = {
-    "platform/security": f"{REGION}/platform/security",
-    "platform/network": f"{REGION}/platform/network",
-    "platform/data": f"{REGION}/platform/data",
-    "services/scheduler": f"{REGION}/services/scheduler",
-    "services/agent": f"{REGION}/services/agent",
-    "edge/api": f"{REGION}/edge/api",
-}
+UNIT_PATHS = {unit: f"{REGION}/{unit}" for unit in block_pins.UNITS}
 # group -> (limit in minutes, units in the order they run)
 DEPLOY_GROUPS: dict[str, tuple[int, tuple[str, ...]]] = {
     "platform": (25, ("platform/security", "platform/network", "platform/data", "services/scheduler")),
@@ -115,11 +110,6 @@ HARNESS_NAME = tf_harness.harness_name(ENV)
 RUNTIME_LOG_PREFIX = f"/aws/bedrock-agentcore/runtimes/harness_{HARNESS_NAME}-"
 MAX_PAGES = 20
 _ERROR = re.compile(r"Error: (?!execution halted)(.+)")
-_EMAIL = re.compile(r"\S*@\S*")
-# The logs are public: network resource ids and key ids (UUID or multi-region) are hidden too.
-_RESOURCE_ID = re.compile(
-    r"\b(?:(?:vpc|subnet|sg|sgr|eni|rtb|rtbassoc|vpce|nat|eipalloc|igw)-[0-9a-f]{8,}|mrk-[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b"
-)
 _DENIED = re.compile(r"AccessDenied|Forbidden|StatusCode: 403")
 
 Clock = Callable[[], float]
@@ -159,7 +149,7 @@ def _filtered(run: Run, text: str) -> str:
     """One line of another tool without values of the run, ARNs, resource or account ids or e-mail addresses."""
     hidden = tuple(run.environ.get(name, "").strip() for name in REQUIRED_VARIABLES)
     hidden += _artifact_buckets(run.manifest)
-    return _RESOURCE_ID.sub("***", _EMAIL.sub("***", redact(text, hidden)))[:200]
+    return hide_ids(redact(text, hidden))[:200]
 
 
 def _failure(run: Run, stderr: str) -> str:
@@ -327,14 +317,14 @@ def deploy(
     sleep: Sleep = time.sleep,
 ) -> None:
     """Plan, guard and apply the units of a group; `review-only` applies nothing."""
+    missing = [unit for unit in UNIT_PATHS if not _written(run, unit)]
+    if missing:
+        raise ScriptError(f"missing units, nothing was planned or applied: {', '.join(missing)}")
     apply = mode == "deploy"
     if not apply:
         run.emit("preview: the values of units that do not exist yet are placeholders")
     with tempfile.TemporaryDirectory(prefix="tf-deploy-", dir=run.environ["RUNNER_TEMP"]) as folder:
         for unit in _selected(DEPLOY_GROUPS, group)[1]:
-            if not _written(run, unit):
-                run.emit(f"{unit}: not written yet, skipped")
-                continue
             if apply and unit == "edge/api":
                 # The scheduler unit is applied before this one: a missing function is an error, not a first deploy.
                 ensure_nat.ensure_nat(

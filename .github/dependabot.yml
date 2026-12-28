@@ -52,6 +52,8 @@ updates:
       - /aws/terraform/components/scheduler
       - /aws/terraform/environments/dev/us-east-2/services/agent
       - /aws/terraform/environments/dev/us-east-2/services/scheduler
+      - /aws/terraform/components/api
+      - /aws/terraform/environments/dev/us-east-2/edge/api
     patterns:
       - '*'
     multi-ecosystem-group: weekly

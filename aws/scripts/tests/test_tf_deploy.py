@@ -42,8 +42,8 @@ CREATE = {"type": "aws_sns_topic", "address": "aws_sns_topic.this", "change": {"
 DELETE = CREATE | {"change": {"actions": ["delete"]}}
 
 
-def unit_tree(root: Path, *units: str) -> Path:
-    for unit in units:
+def unit_tree(root: Path, *, without: str = "") -> Path:
+    for unit in sorted(set(tf_deploy.UNIT_PATHS) - {without}):
         folder = root / "dev" / tf_deploy.UNIT_PATHS[unit]
         folder.mkdir(parents=True)
         (folder / "terragrunt.hcl").write_text("", encoding="utf-8")
@@ -72,9 +72,15 @@ class FakeTerragrunt:
         return [arguments[0] for _, arguments in self.calls]
 
 
+def one_platform_unit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The platform group with its first unit only, so that a test follows one plan."""
+    monkeypatch.setitem(tf_deploy.DEPLOY_GROUPS, "platform", (25, (SECURITY,)))
+
+
 def fake_terragrunt(monkeypatch: pytest.MonkeyPatch, change: dict[str, Any] = CREATE) -> FakeTerragrunt:
     fake = FakeTerragrunt(change)
     monkeypatch.setattr(tf_deploy, "terragrunt", fake)
+    one_platform_unit(monkeypatch)
     return fake
 
 
@@ -84,22 +90,21 @@ def deploy(run: tf_deploy.Run, mode: str = "deploy") -> None:
 
 def test_only_the_checked_plan_file_is_applied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake, out = fake_terragrunt(monkeypatch), Output()
-    deploy(make_run(unit_tree(tmp_path, SECURITY), out))
+    deploy(make_run(unit_tree(tmp_path), out))
     plan, show, apply = (arguments for _, arguments in fake.calls)
     assert plan[-1] == f"-out={apply[-1]}" and show[-1] == apply[-1]
-    assert "platform/network: not written yet, skipped" in out.lines
 
 
 def test_review_only_applies_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake = fake_terragrunt(monkeypatch)
-    deploy(make_run(unit_tree(tmp_path, SECURITY), Output()), "review-only")
+    deploy(make_run(unit_tree(tmp_path), Output()), "review-only")
     assert fake.commands() == ["plan", "show"]
 
 
 def test_a_refused_plan_is_not_applied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake, out = fake_terragrunt(monkeypatch, DELETE), Output()
     with pytest.raises(ScriptError, match="the guard refused"):
-        deploy(make_run(unit_tree(tmp_path, SECURITY), out))
+        deploy(make_run(unit_tree(tmp_path), out))
     assert "apply" not in fake.commands()
 
 
@@ -118,12 +123,20 @@ def test_the_summary_of_a_run_holds_changes_and_no_value(tmp_path: Path, monkeyp
     fake_terragrunt(monkeypatch)
     summary = tmp_path / "summary.md"
     environ = {**VARIABLES, "RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(summary)}
-    argv = ["deploy", "--env", "dev", "--mode", "review-only", "--group", "all"]
-    root = unit_tree(tmp_path, SECURITY)
+    argv = ["deploy", "--env", "dev", "--mode", "review-only", "--group", "platform"]
+    root = unit_tree(tmp_path)
     assert tf_deploy.main(argv, FakeFactory(), environ=environ, environments_root=root) == 0
     written = summary.read_text(encoding="utf-8")
-    assert "create aws_sns_topic.this" in written and "edge/api: not written yet" in written
+    assert "create aws_sns_topic.this" in written
     assert not [value for value in VARIABLES.values() if value in written]
+
+
+@pytest.mark.parametrize("mode", ["deploy", "review-only"])
+def test_a_missing_unit_stops_before_any_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    fake = fake_terragrunt(monkeypatch)
+    with pytest.raises(ScriptError, match="missing units, nothing was planned or applied: edge/api"):
+        deploy(make_run(unit_tree(tmp_path, without="edge/api"), Output()), mode)
+    assert fake.calls == []
 
 
 @pytest.mark.parametrize(
@@ -186,7 +199,7 @@ def test_a_cancel_forwards_one_stop_and_removes_the_saved_plan(
     before = signal.getsignal(signal.SIGTERM)
     canceller = threading.Thread(target=cancel)
     canceller.start()
-    code = tf_deploy.main(argv, FakeFactory(), environ=environ, environments_root=unit_tree(tmp_path, SECURITY))
+    code = tf_deploy.main(argv, FakeFactory(), environ=environ, environments_root=unit_tree(tmp_path))
     canceller.join()
     assert (code, (tmp_path / "stopped").read_text(), signal.getsignal(signal.SIGTERM)) == (1, "False", before)
     assert "by a cancel" in capsys.readouterr().err
@@ -204,7 +217,7 @@ def test_the_network_apply_error_survives_a_failed_read_of_what_is_left(
 
     monkeypatch.setattr(tf_deploy, "plan_and_apply", failing)
     with pytest.raises(ScriptError, match="DependencyViolation.*cannot be read"):
-        destroy(world, unit_tree(tmp_path, "platform/network"), "destroy", "network")
+        destroy(world, unit_tree(tmp_path), "destroy", "network")
 
 
 def test_the_state_key_of_the_units_names_the_repository_of_the_registry() -> None:
@@ -262,7 +275,7 @@ def noon(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_destroy_plan_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, noon: None) -> None:
     fake = fake_terragrunt(monkeypatch, DELETE)
     world = DestroyWorld({KEY.format(SECURITY): [{"mode": "managed"}]})
-    destroy(world, unit_tree(tmp_path, SECURITY), "plan", "all")
+    destroy(world, unit_tree(tmp_path), "plan", "all")
     assert (fake.commands(), world.events) == (["plan", "show"], [])
     assert "-destroy" in fake.calls[0][1]
 
@@ -335,7 +348,8 @@ def scratch() -> Iterator[Path]:
 def test_clean_stop_keeps_the_state_and_a_held_lock_stops_the_next_run(
     scratch: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    unit = unit_tree(scratch, SECURITY) / "dev" / tf_deploy.UNIT_PATHS[SECURITY]
+    one_platform_unit(monkeypatch)
+    unit = unit_tree(scratch) / "dev" / tf_deploy.UNIT_PATHS[SECURITY]
     (unit / "main.tf").write_text(
         'variable "seconds" {\n  type = number\n}\n'
         'resource "terraform_data" "first" {\n}\n'
