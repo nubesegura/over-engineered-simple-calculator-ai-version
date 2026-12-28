@@ -48,6 +48,10 @@ updates:
       - /aws/terraform/environments/dev/us-east-2/platform/data
       - /aws/terraform/environments/dev/us-east-2/platform/network
       - /aws/terraform/environments/dev/us-east-2/platform/security
+      - /aws/terraform/components/agent
+      - /aws/terraform/components/scheduler
+      - /aws/terraform/environments/dev/us-east-2/services/agent
+      - /aws/terraform/environments/dev/us-east-2/services/scheduler
     patterns:
       - '*'
     multi-ecosystem-group: weekly

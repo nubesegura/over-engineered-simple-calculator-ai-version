@@ -1,4 +1,4 @@
-"""Plan guard of the Terraform path (criteria 6.3, 6.6 and 7.3, design delta section 3).
+"""Plan guard of the Terraform path: nothing is deleted, replaced or forgotten beyond the listed exceptions.
 
 It reads `terraform show -json <plan file>` from stdin and prints only the action, the address and the
 type of each change; no value of the plan reaches the output. Anything it cannot read stops the run.
@@ -38,7 +38,7 @@ GUARD_DIR = AWS_ROOT / "terraform" / "guard"
 MAX_PLAN_BYTES = 64 * 1024 * 1024
 MAX_ADDRESS_LENGTH = 512
 
-# Types that may be replaced after a failed creation (decision O1, option C): they hold no data.
+# Types that may be replaced after a failed creation: they hold no data and what depends on them is created later.
 TAINTED_REPLACEABLE = frozenset(
     {
         "aws_bedrockagentcore_gateway",

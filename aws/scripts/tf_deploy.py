@@ -17,6 +17,11 @@ destroy `plan` apply nothing. A unit that is not written yet is skipped and name
 the group, Terragrunt gets one interrupt so that Terraform saves its state and releases the lock; the next run
 continues from there. A locked state stops the run: nothing is ever unlocked automatically.
 
+Agent unit: before its plan, a `live` endpoint that exists in AWS and not in the state stops a deploy
+(`review-only` only reports it). A failed apply is planned, checked and applied once more when 15 minutes of the
+group are left. After the apply, `live` must be on the harness version: one update call repairs it (`tf_harness`),
+never in `review-only`. The destroy deletes an untracked `live` before the unit.
+
 Destroy: every step first checks the shared alias, turns the NAT off when one is live and reports blockers
 (`cfn_destroy.clear_the_way`); the `edge` step also applies the margin to the morning NAT schedule. The network
 release is retried in the workflow: `--wait-interfaces` waits for the late network interfaces of the harness and
@@ -50,6 +55,7 @@ from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[impor
 import cfn_destroy
 import ensure_nat
 import tf_guard
+import tf_harness
 import tf_package
 from iac_common import (
     AWS_ROOT,
@@ -103,14 +109,28 @@ DESTROY_JOB_MINUTES = 270
 CYCLE_MINUTES = 50  # a network cycle starts only with this much of the job left
 INTERFACE_POLL_SECONDS = 60
 INTERFACE_MAX_POLLS = 25
-HARNESS_NAME = "agch_useast2_oecalc_ai_dev"
+AGENT_UNIT = "services/agent"
+SECOND_PASS_MINUTES = 15
+HARNESS_NAME = tf_harness.harness_name(ENV)
 RUNTIME_LOG_PREFIX = f"/aws/bedrock-agentcore/runtimes/harness_{HARNESS_NAME}-"
 MAX_PAGES = 20
 _ERROR = re.compile(r"Error: (?!execution halted)(.+)")
 _EMAIL = re.compile(r"\S*@\S*")
+# The logs are public: network resource ids and key ids (UUID or multi-region) are hidden too.
+_RESOURCE_ID = re.compile(
+    r"\b(?:(?:vpc|subnet|sg|sgr|eni|rtb|rtbassoc|vpce|nat|eipalloc|igw)-[0-9a-f]{8,}|mrk-[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b"
+)
 _DENIED = re.compile(r"AccessDenied|Forbidden|StatusCode: 403")
 
 Clock = Callable[[], float]
+
+
+class CommandError(ScriptError):
+    """A Terragrunt command ended by itself with an error (not stopped at the limit or by a cancel)."""
+
+
+class ApplyError(ScriptError):
+    """The apply of a checked plan failed."""
 
 
 @dataclass
@@ -136,10 +156,10 @@ def _artifact_buckets(manifest: Path) -> tuple[str, ...]:
 
 
 def _filtered(run: Run, text: str) -> str:
-    """One line of another tool without values of the run, ARNs, account ids or e-mail addresses."""
+    """One line of another tool without values of the run, ARNs, resource or account ids or e-mail addresses."""
     hidden = tuple(run.environ.get(name, "").strip() for name in REQUIRED_VARIABLES)
     hidden += _artifact_buckets(run.manifest)
-    return _EMAIL.sub("***", redact(text, hidden))[:200]
+    return _RESOURCE_ID.sub("***", _EMAIL.sub("***", redact(text, hidden)))[:200]
 
 
 def _failure(run: Run, stderr: str) -> str:
@@ -194,7 +214,7 @@ def terragrunt(run: Run, unit: str, *arguments: str) -> str:
             raise ScriptError(f"the {what} did not stop and was killed: its state may be locked") from exc
         raise ScriptError(f"stopped at the time limit or by a cancel in the {what}: run again to continue") from exc
     if process.returncode != 0:
-        raise ScriptError(f"the {what} failed (exit {process.returncode}): {_failure(run, stderr)}")
+        raise CommandError(f"the {what} failed (exit {process.returncode}): {_failure(run, stderr)}")
     return stdout
 
 
@@ -221,7 +241,10 @@ def plan_and_apply(
             hint = ". A creation failed: unless the guard allows it, the way out is Destroy DEV and a new deploy"
         raise ScriptError(f"the guard refused the plan of {unit}{hint}")
     if apply:
-        terragrunt(run, unit, "apply", "-input=false", "-no-color", str(plan_file))
+        try:
+            terragrunt(run, unit, "apply", "-input=false", "-no-color", str(plan_file))
+        except CommandError as exc:
+            raise ApplyError(str(exc)) from exc
     run.emit(f"{unit}: {'applied' if apply else 'planned, nothing applied'}")
 
 
@@ -237,7 +260,72 @@ def _selected(groups: Mapping[str, tuple[int, tuple[str, ...]]], group: str) -> 
     return limit, list(units)
 
 
-def deploy(run: Run, mode: str, group: str, *, factory: ClientFactory, policy: tf_guard.Policy) -> None:
+def endpoint_in_state(factory: ClientFactory, emit: Emit) -> bool:
+    """Whether the state of the agent unit holds the harness endpoint."""
+    bucket = read_state_bucket(factory, emit)
+    s3 = factory("s3", STATE_REGION)
+    for key in list_state_keys(s3, bucket, f"{state_prefix(ENV)}{REGION}/{AGENT_UNIT}/"):
+        try:
+            resources = json.load(s3.get_object(Bucket=bucket, Key=key)["Body"])["resources"]
+            if any(item.get("type") == tf_harness.ENDPOINT_TYPE for item in resources):
+                return True
+        except (ClientError, BotoCoreError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ScriptError(f"cannot read the state of {AGENT_UNIT} ({type(exc).__name__})") from exc
+    return False
+
+
+def untracked_endpoint(run: Run, factory: ClientFactory) -> str | None:
+    """The harness id when `live` exists in AWS and Terraform does not know it (a creation that was cut)."""
+    control = factory("bedrock-agentcore-control", REGION)
+    harness_id = tf_harness.find_harness(control, ENV)
+    if harness_id is None or tf_harness.read_endpoint(control, harness_id) is None:
+        return None
+    return None if endpoint_in_state(factory, run.emit) else harness_id
+
+
+def deploy_agent(
+    run: Run, folder: Path, policy: tf_guard.Policy, *, apply: bool, factory: ClientFactory, sleep: Sleep
+) -> None:
+    """The agent unit: plan and apply (twice at most), then the endpoint comparison."""
+
+    def checked_pass() -> None:
+        if untracked_endpoint(run, factory):
+            found = "the harness endpoint `live` exists in AWS and is not in the Terraform state"
+            if apply:
+                raise ScriptError(f"{found}: run Destroy DEV, which deletes it, and deploy again")
+            # A review must also work while the other tool owns the environment.
+            run.emit(f"preview: {found}; a deploy would stop here")
+        plan_and_apply(run, AGENT_UNIT, folder, policy, apply=apply)
+
+    try:
+        checked_pass()
+    except ApplyError as exc:
+        if run.deadline - run.clock() < SECOND_PASS_MINUTES * 60:
+            raise ScriptError(
+                f"{exc}. Less than {SECOND_PASS_MINUTES} minutes of the group are left: run again to continue"
+            ) from exc
+        run.emit(f"{exc}. Planning, checking and applying {AGENT_UNIT} once more")
+        checked_pass()
+    if apply:
+        tf_harness.sync_endpoint(
+            factory("bedrock-agentcore-control", REGION),
+            run.emit,
+            sleep=sleep,
+            clock=run.clock,
+            deadline=run.deadline,
+            env=ENV,
+        )
+
+
+def deploy(
+    run: Run,
+    mode: str,
+    group: str,
+    *,
+    factory: ClientFactory,
+    policy: tf_guard.Policy,
+    sleep: Sleep = time.sleep,
+) -> None:
     """Plan, guard and apply the units of a group; `review-only` applies nothing."""
     apply = mode == "deploy"
     if not apply:
@@ -248,8 +336,14 @@ def deploy(run: Run, mode: str, group: str, *, factory: ClientFactory, policy: t
                 run.emit(f"{unit}: not written yet, skipped")
                 continue
             if apply and unit == "edge/api":
-                ensure_nat.ensure_nat(ENV, ec2_client=factory("ec2", REGION), lambda_client=factory("lambda", REGION))
-            plan_and_apply(run, unit, Path(folder), policy, apply=apply)
+                # The scheduler unit is applied before this one: a missing function is an error, not a first deploy.
+                ensure_nat.ensure_nat(
+                    ENV, ec2_client=factory("ec2", REGION), lambda_client=factory("lambda", REGION), required=True
+                )
+            if unit == AGENT_UNIT:
+                deploy_agent(run, Path(folder), policy, apply=apply, factory=factory, sleep=sleep)
+            else:
+                plan_and_apply(run, unit, Path(folder), policy, apply=apply)
 
 
 def state_counts(factory: ClientFactory, emit: Emit) -> dict[str, int]:
@@ -267,17 +361,9 @@ def confirm_harness_gone(factory: ClientFactory, emit: Emit) -> None:
     """AWS is asked directly (the provider reads "access denied" as deleted); then its runtime log groups go."""
     control = factory("bedrock-agentcore-control", REGION)
     logs = factory("logs", REGION)
+    if tf_harness.find_harness(control, ENV) is not None:
+        raise ScriptError("the harness still exists after the destroy of services/agent: run Destroy DEV again")
     try:
-        token: dict[str, str] = {}
-        for _ in range(MAX_PAGES):
-            page = control.list_harnesses(**token)
-            if any(item["harnessName"] == HARNESS_NAME for item in page["harnesses"]):
-                raise ScriptError("the harness still exists after the destroy of services/agent: run Destroy DEV again")
-            if not page.get("nextToken"):
-                break
-            token = {"nextToken": page["nextToken"]}
-        else:
-            raise ScriptError(f"cannot list the harnesses: more than {MAX_PAGES} pages")
         # One page is enough: the service creates a group or two, and the leftover check reports any other.
         for group in logs.describe_log_groups(logGroupNamePrefix=RUNTIME_LOG_PREFIX)["logGroups"]:
             logs.delete_log_group(logGroupName=group["logGroupName"])
@@ -343,6 +429,14 @@ def destroy(
                 raise ScriptError(f"{unit} has resources in its state but no unit in this commit")
             if wait_interfaces:
                 wait_for_interfaces(run, factory, sleep)
+            # Only with resources in the state: the harness of another tool is never touched.
+            if unit == AGENT_UNIT and (harness_id := untracked_endpoint(run, factory)):
+                if mode == "destroy":
+                    control = factory("bedrock-agentcore-control", REGION)
+                    tf_harness.delete_endpoint(control, harness_id, sleep=sleep, clock=run.clock, deadline=run.deadline)
+                    run.emit("deleted the live endpoint that was not in the state")
+                else:
+                    run.emit("destroy would first delete the live endpoint that is not in the state")
             try:
                 plan_and_apply(run, unit, Path(folder), policy, apply=mode == "destroy", destroy=True)
             except ScriptError as exc:

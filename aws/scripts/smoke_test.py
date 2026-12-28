@@ -13,7 +13,12 @@ checked too:
    first web origin.
 
 Both checks repeat up to `--tries` times, so a TLS failure on the first use of a new name is retried. Only status
-codes are printed. Exit code 0 when both pass, 1 when they do not, 2 on bad input.
+codes and harness version numbers are printed.
+
+With `IAC_TOOL=terraform` (environment) the `live` endpoint of the harness must first be on the current harness
+version: Terraform does not read it back, so a plan cannot see the difference.
+
+Exit code 0 when all pass, 1 when one does not, 2 on bad input.
 """
 
 from __future__ import annotations
@@ -44,6 +49,7 @@ from iac_common import (
     require_environment,
 )
 from mask import Masker
+from tf_harness import check_live_version
 
 POST_PATH = "/calculate"
 OUTPUT_KEY = "ApiRegionalDomainName"
@@ -241,10 +247,16 @@ def main(
         print("--tries must be at least 1", file=sys.stderr)
         return 2
     masker = Masker(print_line)
+    variables = os.environ if environ is None else environ
     try:
         require_environment(args.env)
-        host, origin = api_host_and_origin(os.environ if environ is None else environ, masker)
-        target = regional_target(args.env, factory or make_client_factory(), masker, aws_root)
+        host, origin = api_host_and_origin(variables, masker)
+        clients = factory or make_client_factory()
+        if variables.get("IAC_TOOL") == "terraform":
+            region = str(environment_entry(read_registry(aws_root), args.env)["region"])
+            version = check_live_version(clients("bedrock-agentcore-control", region), args.env)
+            print_line(f"the live endpoint is on harness version {version}")
+        target = regional_target(args.env, clients, masker, aws_root)
         run_smoke_test(
             host,
             validate_name("regional endpoint name", target),
