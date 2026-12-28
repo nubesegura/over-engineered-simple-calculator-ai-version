@@ -177,7 +177,7 @@ run "harness_and_endpoint_match_the_reference" {
   assert {
     condition = (
       aws_bedrockagentcore_harness.this.harness_name == "agch_useast2_oecalc_ai_dev" &&
-      one(aws_bedrockagentcore_harness.this.system_prompt).text == "This agent supports a calculator service." &&
+      one(aws_bedrockagentcore_harness.this.system_prompt).text == "This agent supports the calculator service." &&
       aws_bedrockagentcore_harness.this.model[0].bedrock_model_config[0].model_id == "us.amazon.nova-2-lite-v1:0" &&
       aws_bedrockagentcore_harness.this.model[0].bedrock_model_config[0].api_format == "converse_stream" &&
       aws_bedrockagentcore_harness.this.model[0].bedrock_model_config[0].temperature == 0 &&
