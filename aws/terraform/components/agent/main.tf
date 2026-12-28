@@ -29,7 +29,7 @@ locals {
     MISCONDUCT    = { input = "HIGH", output = "HIGH" }
     PROMPT_ATTACK = { input = "HIGH", output = "NONE" }
   }
-  blocked_pii_types  = ["EMAIL", "PHONE", "NAME", "ADDRESS", "CREDIT_DEBIT_CARD_NUMBER", "AWS_ACCESS_KEY"]
+  blocked_pii_types  = ["EMAIL", "PHONE", "NAME", "ADDRESS", "CREDIT_DEBIT_CARD_NUMBER"]
   blocked_pii_action = "BLOCK"
   guardrail_hash = substr(sha256(jsonencode({
     messages = var.blocked_messages
