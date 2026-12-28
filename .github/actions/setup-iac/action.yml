@@ -1,8 +1,15 @@
 name: Set up the CI tool chain
 description: >-
   Sets up the Python interpreter named in scripts/ci/versions.env (the single place of the tool versions that are not
-  Python packages). The tool environments themselves are created by scripts/ci_local.sh from the requirements files
-  and the hash locks. Needs the repository checked out first.
+  Python packages) and, on request, Terraform and Terragrunt at the versions and checksums of that file. The Python tool
+  environments are created by scripts/ci_local.sh from the requirements files and the hash locks. Needs the repository
+  checked out first.
+
+inputs:
+  terraform:
+    description: '"true" also installs Terraform and Terragrunt and puts them on PATH'
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -16,3 +23,15 @@ runs:
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
       with:
         python-version: ${{ steps.pins.outputs.python-version }}
+
+    # The download, the versions and the checksum check live in scripts/ci_local.sh, which the local run uses too.
+    - name: Install Terraform and Terragrunt
+      if: ${{ inputs.terraform == 'true' }}
+      shell: bash
+      run: |
+        source scripts/ci_local.sh
+        load_versions
+        install_iac "$RUNNER_TEMP/iac-tools"
+        mkdir -p "$RUNNER_TEMP/tf-plugins"
+        echo "$RUNNER_TEMP/iac-tools" >> "$GITHUB_PATH"
+        echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/tf-plugins" >> "$GITHUB_ENV"

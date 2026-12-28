@@ -5,23 +5,25 @@
 # not here.
 #
 # Usage: bash scripts/ci_local.sh [job ...]
-#   jobs (same names as the workflow jobs): governance actionlint docs python cloudformation scripts azure
+#   jobs (same names as the workflow jobs): governance actionlint docs python cloudformation terraform scripts azure
 #   no argument runs every job; every job runs even when an earlier one fails, a table closes the run and the exit
 #   code is not zero when any job failed. Run it from anywhere: it changes to the repository root.
 # Environment variables (all optional):
 #   CI_ENV_DIR   folder of the tool environments (default: <repository>/.venv/ci, git-ignored)
 #   CI_PYTHON    interpreter to create the environments with (default: python<PYTHON_VERSION> on PATH)
 #   REPO_NAME    GitHub repository name for the repo-name tag check (default: REPOSITORY_NAME of versions.env)
+#   TF_PLUGIN_CACHE_DIR   provider cache of the terraform job (default: <CI_ENV_DIR>/tf-plugins)
 # Tool versions: scripts/ci/versions.env (not Python packages) and the requirements files and locks. Every tool
 # environment is created here from those files (the locks with --require-hashes), never assumed to exist.
-# Needs: Python at the pinned version, git, curl, jq, shellcheck (optional), network for the pinned downloads.
+# Needs: Python at the pinned version, git, curl, jq, unzip, shellcheck (optional), network for the pinned downloads
+# (the terraform job also reads the provider registry and the shared blocks repository).
 # No AWS credentials are used: they are removed from the environment of the jobs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-ALL_JOBS=(governance actionlint docs python cloudformation scripts azure)
+ALL_JOBS=(governance actionlint docs python cloudformation terraform scripts azure)
 ENV_DIR="${CI_ENV_DIR:-$ROOT/.venv/ci}"
 RUN_DIR=""
 CFN_DIR=aws/cloudformation
@@ -46,6 +48,10 @@ load_versions() {
   : "${PYTHON_VERSION:?missing in scripts/ci/versions.env}"
   : "${ACTIONLINT_VERSION:?missing in scripts/ci/versions.env}"
   : "${ACTIONLINT_SHA256:?missing in scripts/ci/versions.env}"
+  : "${TERRAFORM_VERSION:?missing in scripts/ci/versions.env}"
+  : "${TERRAFORM_SHA256:?missing in scripts/ci/versions.env}"
+  : "${TERRAGRUNT_VERSION:?missing in scripts/ci/versions.env}"
+  : "${TERRAGRUNT_SHA256:?missing in scripts/ci/versions.env}"
   : "${REPOSITORY_NAME:?missing in scripts/ci/versions.env}"
 }
 
@@ -275,6 +281,111 @@ job_cloudformation() {
     log "[cloudformation] Parameter files tag repo-name with the repository name"
     check_repo_name_tag
   fi
+}
+
+# install_iac <dir>: the pinned terraform and terragrunt binaries in <dir>, each download checked against the literal
+# SHA-256 of versions.env before use. Also used by the setup-iac action. Nothing is done when both are already there.
+install_iac() {
+  local dir="$1" work base
+  if [ -x "$dir/terraform-$TERRAFORM_VERSION" ] && [ -x "$dir/terragrunt-$TERRAGRUNT_VERSION" ]; then
+    ln -sf "terraform-$TERRAFORM_VERSION" "$dir/terraform"
+    ln -sf "terragrunt-$TERRAGRUNT_VERSION" "$dir/terragrunt"
+    return 0
+  fi
+  log "Install Terraform $TERRAFORM_VERSION and Terragrunt $TERRAGRUNT_VERSION (checksums verified)"
+  work="$(mktemp -d)"
+  mkdir -p "$dir"
+  base="https://releases.hashicorp.com/terraform/$TERRAFORM_VERSION"
+  curl -fsSL --retry 3 --max-time 300 -o "$work/terraform.zip" "$base/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+  echo "$TERRAFORM_SHA256  $work/terraform.zip" | sha256sum -c - > /dev/null || fail "Checksum mismatch for Terraform"
+  base="https://github.com/gruntwork-io/terragrunt/releases/download/v$TERRAGRUNT_VERSION"
+  curl -fsSL --retry 3 --max-time 300 -o "$work/terragrunt" "$base/terragrunt_linux_amd64"
+  echo "$TERRAGRUNT_SHA256  $work/terragrunt" | sha256sum -c - > /dev/null || fail "Checksum mismatch for Terragrunt"
+  unzip -q -o "$work/terraform.zip" terraform -d "$work"
+  install -m 0755 "$work/terraform" "$dir/terraform-$TERRAFORM_VERSION"
+  install -m 0755 "$work/terragrunt" "$dir/terragrunt-$TERRAGRUNT_VERSION"
+  ln -sf "terraform-$TERRAFORM_VERSION" "$dir/terraform"
+  ln -sf "terragrunt-$TERRAGRUNT_VERSION" "$dir/terragrunt"
+  rm -rf "$work"
+}
+
+# The key policy that the security component generates (mocked account) against the fixture of the live dev key.
+# A .tftest.hcl cannot read inside the kms-key block, so the policy is read from the verbose test output.
+check_key_policy() {
+  local dir="$1"
+  timeout 600 terraform -chdir="$dir" test -verbose -json -no-color | "$ENV_DIR/dev/bin/python" -c '
+import json, sys
+
+def find(node):
+    if isinstance(node, dict) and node.get("address") == "module.kms_key.aws_kms_key.this":
+        yield json.loads(node["values"]["policy"])
+    for child in node.values() if isinstance(node, dict) else node if isinstance(node, list) else []:
+        yield from find(child)
+
+def ordered(policy):
+    return {**policy, "Statement": sorted(policy["Statement"], key=lambda s: s["Sid"])}
+
+reference = ordered(json.load(open(sys.argv[1], encoding="utf-8")))
+states = [json.loads(line) for line in sys.stdin]  # read it all: an early stop is a SIGPIPE for terraform
+policy = next(found for doc in states if doc.get("type") == "test_state" for found in find(doc["test_state"]))
+if ordered(policy) != reference:
+    sys.exit("::error::The generated key policy differs from the reference")
+count = len(reference["Statement"])
+print(f"generated key policy equals the reference ({count} statements)")
+' "$dir/tests/fixtures/key_policy.json"
+}
+
+# Offline checks of aws/terraform: whatever components and units exist. They run on a copy, so the working tree keeps
+# no .terraform folder or generated file. Providers and blocks are downloaded; no cloud credential, state or plan.
+job_terraform() {
+  env_dev
+  local tools="$ENV_DIR/iac-tools" scratch="$RUN_DIR/terraform" dir before after lock
+  install_iac "$tools"
+  export PATH="$tools:$PATH" TF_IN_AUTOMATION=1 TF_PLUGIN_CACHE_DIR="${TF_PLUGIN_CACHE_DIR:-$ENV_DIR/tf-plugins}"
+  mkdir -p "$TF_PLUGIN_CACHE_DIR" "$scratch"
+  terraform version | head -1
+  terragrunt --version
+
+  log "[terraform] Block pins"
+  "$ENV_DIR/dev/bin/python" aws/scripts/block_pins.py
+  log "[terraform] Format"
+  terraform fmt -check -recursive aws/terraform
+  (cd aws/terraform && terragrunt hcl fmt --check)
+
+  git ls-files -z --cached --others --exclude-standard -- aws docs |
+    tar --null --ignore-failed-read -T - -cf - | tar -C "$scratch" -xf -
+  export TF_CLI_ARGS_init=-backend=false
+  for dir in "$scratch"/aws/terraform/components/*/; do
+    dir="${dir%/}"
+    log "[terraform] components/${dir##*/}: validate and mocked tests"
+    # The committed lock file of the unit of the same name: same provider hashes, served from the cache.
+    lock="$(find "$scratch/aws/terraform/environments" -path "*/${dir##*/}/.terraform.lock.hcl" -print -quit)"
+    if [ -n "$lock" ]; then cp "$lock" "$dir/"; fi
+    timeout 600 terraform -chdir="$dir" init -input=false -no-color > /dev/null
+    timeout 300 terraform -chdir="$dir" validate -no-color
+    timeout 600 terraform -chdir="$dir" test -no-color
+    if [ -f "$dir/tests/fixtures/key_policy.json" ]; then check_key_policy "$dir"; fi
+  done
+
+  # Units: no backend and mocked dependency outputs; the values below are placeholders.
+  git -C "$scratch" init -q # get_repo_root() of the units
+  export TG_ALLOW_MOCKS=true TG_DOWNLOAD_DIR="$scratch/.tg" TG_STATE_BUCKET=ci-offline-bucket
+  export AWS_ACCOUNT_ID=000000000000 WEB_ORIGIN=https://example.com
+  export COGNITO_USER_POOL_ID=us-east-2_example COGNITO_APP_CLIENT_ID=exampleclientid
+  unset SUPPORT_EMAIL TG_DESTROY
+  before="$(cd "$scratch" && find aws/terraform/environments -name .terraform.lock.hcl -exec sha256sum {} + | sort -k2)"
+  while IFS= read -r dir; do
+    log "[terraform] unit ${dir#"$scratch"/aws/terraform/environments/}: validate"
+    (cd "$dir" && timeout 600 terragrunt run --non-interactive --experiment=optional-dependency-outputs \
+      --no-dependency-outputs -- validate -no-color)
+  done < <(find "$scratch/aws/terraform/environments" -name terragrunt.hcl -not -path '*/.terragrunt-cache/*' -printf '%h\n' | sort)
+  after="$(cd "$scratch" && find aws/terraform/environments -name .terraform.lock.hcl -exec sha256sum {} + | sort -k2)"
+  [ "$before" = "$after" ] || fail "A unit has no committed .terraform.lock.hcl, or validating it changed the file"
+  unset TF_CLI_ARGS_init
+
+  # The two local proofs of tf_deploy.py (clean stop, guard on real plans) need the pinned binaries.
+  log "[terraform] Deploy script tests with the pinned binaries"
+  (cd aws/scripts && timeout 600 "$ENV_DIR/dev/bin/pytest" --no-cov tests/test_tf_deploy.py)
 }
 
 job_scripts() {

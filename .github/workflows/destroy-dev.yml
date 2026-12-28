@@ -5,7 +5,10 @@ name: Destroy DEV
 #   2. mode "destroy" needs the repository name typed in "confirm";
 #   3. it runs only from develop (the dev branch) with the dev GitHub environment and the dev AWS account;
 #   4. there is no destroy workflow for prod.
-# The order of the teardown (alias contract check, NAT off and awaited, root stack, leftover check) is in aws/scripts/cfn_destroy.py.
+#   5. the tool named by the variable IAC_TOOL must be the one that owns dev.
+# The order of the teardown (alias contract check, NAT off and awaited, stack or units, leftover check) is in
+# aws/scripts/cfn_destroy.py and, with Terraform, aws/scripts/tf_deploy.py (groups edge, agent, platform and network,
+# each with its own session and time limit; the network is retried while AWS releases the harness interfaces).
 on:
   workflow_dispatch:
     inputs:
@@ -24,16 +27,14 @@ on:
 permissions:
   contents: read
 
-env:
-  PYTHON_VERSION: "3.14"
-
 jobs:
   destroy:
     name: Destroy dev
     runs-on: ubuntu-latest
     environment: dev
-    # NAT off wait (15) + root stack deletion (up to 120) + leftover check (up to 4 x 1 minute).
-    timeout-minutes: 150
+    # Terraform: up to 270 minutes (groups and network retries). CloudFormation needs 150 (NAT off wait 15, root
+    # stack deletion up to 120, leftover check): its destroy step keeps that ceiling.
+    timeout-minutes: 270
     permissions:
       id-token: write # Required for requesting the JWT for AWS OIDC
       contents: read # Required for actions/checkout
@@ -42,14 +43,18 @@ jobs:
       group: iac-dev
       cancel-in-progress: false
     env:
-      IAC_TOOL: ${{ vars.IAC_TOOL || 'cloudformation' }}
+      # One of three words, so the log never shows what the variable holds.
+      IAC_TOOL: ${{ (vars.IAC_TOOL == '' || vars.IAC_TOOL == 'cloudformation') && 'cloudformation' || (vars.IAC_TOOL == 'terraform' && 'terraform' || 'unsupported') }}
     steps:
       - name: Reject an unsupported IaC selector
         run: |
-          if [ "$IAC_TOOL" != "cloudformation" ]; then
-            echo "::error::Unsupported value for the IAC_TOOL variable. Unset it to use the default."
-            exit 1
-          fi
+          case "$IAC_TOOL" in
+            cloudformation | terraform) ;;
+            *)
+              echo "::error::Unsupported value for the IAC_TOOL variable. Unset it to use the default."
+              exit 1
+              ;;
+          esac
 
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -74,12 +79,14 @@ jobs:
             echo "::error::To destroy, type the repository name ($REPO_NAME) in the 'confirm' input"
             exit 1
           fi
+          # The retries of the Terraform path count their deadline from here.
+          echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
           echo "Mode: $MODE"
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - name: Setup tools
+        uses: ./.github/actions/setup-iac
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          terraform: ${{ env.IAC_TOOL == 'terraform' }}
 
       # Runtime pins only; test and lint tools are not installed here.
       - name: Install script dependencies
@@ -119,8 +126,28 @@ jobs:
           echo "::add-mask::$actual"
           [ "$actual" = "$EXPECTED_ACCOUNT" ] || { echo "::error::The assumed role is not in the account of the dev environment"; exit 1; }
 
+      # Before anything is read further or changed: the other tool present, or a read error, stops the run.
+      - name: Check which tool owns dev
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: python aws/scripts/tf_coexistence.py check --env dev --tool "$IAC_TOOL" --mode destroy
+
+      # The bucket name is masked as soon as it is read; the groups get it as TG_STATE_BUCKET.
+      - name: Read the state bucket name
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        run: |
+          bucket="$(aws ssm get-parameter --name /addons/org/tfstate/bucket-name --query Parameter.Value --output text)"
+          if [ -z "$bucket" ] || [ "$bucket" = "None" ]; then
+            echo "::error::The state bucket name is not published"
+            exit 1
+          fi
+          echo "::add-mask::$bucket"
+          echo "TG_STATE_BUCKET=$bucket" >> "$GITHUB_ENV"
+
       # Mode plan only lists what would be destroyed; mode destroy runs the order described in the script.
       - name: Plan or destroy
+        if: ${{ env.IAC_TOOL == 'cloudformation' }}
+        timeout-minutes: 150
         env:
           MODE: ${{ inputs.mode }}
           AWS_REGION: ${{ vars.AWS_REGION }}
@@ -129,6 +156,128 @@ jobs:
           if [ "$MODE" != "destroy" ]; then
             echo "Nothing was destroyed. To destroy, run this workflow again with mode destroy and the repository name in confirm."
           fi
+
+      # Terraform. One session and one time limit per group; a plan that fails stops the run, a failed destroy of the
+      # network is retried up to three times, each retry only after the previous one failed.
+      # `exec` hands the cancel signal of the runner to the script.
+      - name: Renew AWS Credentials (edge)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          role-session-name: gha-destroy-edge-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Destroy edge
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        timeout-minutes: 25
+        env: &terraform_env
+          MODE: ${{ inputs.mode }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          WEB_ORIGIN: ${{ vars.WEB_ORIGIN }}
+          COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+          SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
+        run: exec python aws/scripts/tf_deploy.py destroy --env dev --mode "$MODE" --group edge
+
+      - name: Renew AWS Credentials (agent)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          role-session-name: gha-destroy-agent-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Destroy agent
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        timeout-minutes: 50
+        env: *terraform_env
+        run: exec python aws/scripts/tf_deploy.py destroy --env dev --mode "$MODE" --group agent
+
+      - name: Renew AWS Credentials (platform)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          role-session-name: gha-destroy-platform-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Destroy platform
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        timeout-minutes: 25
+        env: *terraform_env
+        run: exec python aws/scripts/tf_deploy.py destroy --env dev --mode "$MODE" --group platform
+
+      - name: Renew AWS Credentials (network)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          role-session-name: gha-destroy-network-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Destroy network
+        id: network
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        timeout-minutes: 45
+        continue-on-error: ${{ inputs.mode == 'destroy' }}
+        env: *terraform_env
+        run: exec python aws/scripts/tf_deploy.py destroy --env dev --mode "$MODE" --group network
+
+      - name: Renew AWS Credentials (network, retry 1)
+        if: ${{ env.IAC_TOOL == 'terraform' && inputs.mode == 'destroy' && steps.network.outcome == 'failure' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          role-session-name: gha-destroy-cycle1-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Destroy network, retry 1
+        id: cycle1
+        if: ${{ env.IAC_TOOL == 'terraform' && inputs.mode == 'destroy' && steps.network.outcome == 'failure' }}
+        timeout-minutes: 45
+        continue-on-error: ${{ inputs.mode == 'destroy' }}
+        env: *terraform_env
+        run: exec python aws/scripts/tf_deploy.py destroy --env dev --mode "$MODE" --group network --wait-interfaces --job-started "$JOB_STARTED"
+
+      - name: Renew AWS Credentials (network, retry 2)
+        if: ${{ env.IAC_TOOL == 'terraform' && inputs.mode == 'destroy' && steps.cycle1.outcome == 'failure' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          role-session-name: gha-destroy-cycle2-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Destroy network, retry 2
+        id: cycle2
+        if: ${{ env.IAC_TOOL == 'terraform' && inputs.mode == 'destroy' && steps.cycle1.outcome == 'failure' }}
+        timeout-minutes: 45
+        continue-on-error: ${{ inputs.mode == 'destroy' }}
+        env: *terraform_env
+        run: exec python aws/scripts/tf_deploy.py destroy --env dev --mode "$MODE" --group network --wait-interfaces --job-started "$JOB_STARTED"
+
+      - name: Renew AWS Credentials (network, retry 3)
+        if: ${{ env.IAC_TOOL == 'terraform' && inputs.mode == 'destroy' && steps.cycle2.outcome == 'failure' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          role-session-name: gha-destroy-cycle3-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Destroy network, retry 3
+        id: cycle3
+        if: ${{ env.IAC_TOOL == 'terraform' && inputs.mode == 'destroy' && steps.cycle2.outcome == 'failure' }}
+        timeout-minutes: 45
+        env: *terraform_env
+        run: exec python aws/scripts/tf_deploy.py destroy --env dev --mode "$MODE" --group network --wait-interfaces --job-started "$JOB_STARTED"
 
       # Read-only. Lists what the destroy left behind (by the repo-name tag, NAT gateways and Elastic IPs included; the
       # account-wide AgentCore network service-linked role is ignored).
@@ -146,6 +295,7 @@ jobs:
 
       - name: Verify nothing is left behind
         if: ${{ always() && inputs.mode == 'destroy' && steps.credentials.outcome == 'success' }}
+        timeout-minutes: ${{ env.IAC_TOOL == 'terraform' && 5 || 30 }}
         env:
           AWS_REGION: ${{ vars.AWS_REGION }}
         run: python aws/scripts/post_destroy_check.py --repo-name "${GITHUB_REPOSITORY#*/}" --env dev --region "$AWS_REGION" --retries 4 --wait 60

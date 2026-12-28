@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Read-only front checks of the deploy workflow. Nothing is created or changed.
 
-    python aws/scripts/front_checks.py --env dev|prod [--bucket] [--require-secrets] [--profile P]
+    python aws/scripts/front_checks.py --env dev|prod [--tool cloudformation|terraform] [--mode deploy|review-only]
+        [--bucket] [--require-secrets] [--profile P]
 
 With `--require-secrets` the first check is that `ROLE_ARN` and `AWS_ACCOUNT_ID` are non-empty; when one is
-empty the run stops there, before any AWS call. Then: (1) `IAC_TOOL` is unset or `cloudformation`; (2) the Cognito
-values are present in the environment (presence only, never printed); (3) dev: no start within 90 minutes before the
+empty the run stops there, before any AWS call. Then: (1) `IAC_TOOL` matches `--tool`: unset or `cloudformation`
+for CloudFormation (the default), `terraform` for Terraform and only in dev; (2) the Cognito values are present in
+the environment (presence only, never printed); (3) dev: no start within 90 minutes (Terraform: 120) before the
 nightly NAT off time; (4) the verified account equals `AWS_ACCOUNT_ID`; (5) the baseline permissions boundary policy
 exists; (6) the certificate named by SSM exists and is ISSUED; (7) prod: FinOps/budget record
 (`PROD_FINOPS_BUDGET_RECORD`), nested policy rehearsal (`PROD_NESTED_POLICY_REHEARSAL` equal to `passed`) and, after
-2027-03-31, a non-empty regional web ACL pointer. `--bucket` (deploy): the SAM artifacts bucket named by SSM resolves,
+2027-03-31, a non-empty regional web ACL pointer; (8) Terraform: when the network does not exist yet, a VPC slot is
+free (only a warning with `--mode review-only`). `--bucket` (deploy): the SAM artifacts bucket named by SSM resolves,
 belongs to the verified account and lives in the Region. Every check runs even after a failure (except the one
-above); exit code 0 when every check passes, 1 otherwise.
+above); exit code 0 when every check passes, 1 when one fails, 2 on wrong arguments.
 
 No message holds an account id, an ARN, a bucket name or a Cognito value: values are masked before use.
 """
@@ -53,6 +56,9 @@ BASELINE_ACTION = "owner action: account baseline"
 REHEARSAL_PASSED = "passed"
 WAF_DEADLINE = date(2027, 3, 31)
 COGNITO_VARIABLES = ("COGNITO_USER_POOL_ID", "COGNITO_APP_CLIENT_ID")
+TOOLS = ("cloudformation", "terraform")
+VPC_QUOTA = {"ServiceCode": "vpc", "QuotaCode": "L-F678F1CE"}  # VPCs per Region
+MAX_VPC_PAGES = 20
 
 Clock = Callable[[], datetime]
 
@@ -94,10 +100,14 @@ def boundary_name(env: str, aws_root: Path = AWS_ROOT) -> str:
     return name
 
 
-def check_iac_tool(environ: Mapping[str, str]) -> None:
-    """IAC_TOOL unset (the default) or `cloudformation`; the value is never shown."""
-    if environ.get("IAC_TOOL", "").strip() not in ("", "cloudformation"):
-        raise FrontCheckError("IAC_TOOL must be cloudformation: this repository deploys with CloudFormation only")
+def check_iac_tool(environ: Mapping[str, str], env: str = "dev", tool: str = "cloudformation") -> None:
+    """IAC_TOOL matches the path that runs, and Terraform runs only in dev; the value is never shown."""
+    value = environ.get("IAC_TOOL", "").strip()
+    if tool == "cloudformation":
+        if value not in ("", "cloudformation"):
+            raise FrontCheckError("IAC_TOOL must be cloudformation (or unset) for the CloudFormation path")
+    elif env != "dev" or value != "terraform":
+        raise FrontCheckError("the Terraform path runs only in dev with IAC_TOOL set to terraform")
 
 
 def check_secrets_present(environ: Mapping[str, str]) -> None:
@@ -207,6 +217,33 @@ def check_artifacts_bucket(factory: ClientFactory, account: str, parameter: str,
         raise FrontCheckError(f"{ADDONS_ACTION}: {problem}")
 
 
+def _vpc_count(ec2: Any) -> int:
+    arguments: dict[str, Any] = {}
+    count = 0
+    for _ in range(MAX_VPC_PAGES):
+        page = ec2.describe_vpcs(**arguments)
+        count += len(page["Vpcs"])
+        if not page.get("NextToken"):
+            return count
+        arguments["NextToken"] = page["NextToken"]
+    raise FrontCheckError(f"cannot count the VPCs: more than {MAX_VPC_PAGES} pages")
+
+
+def vpc_slot_problem(env: str, factory: ClientFactory, aws_root: Path) -> str | None:
+    """Why the network cannot be created, or None when it exists or a VPC slot is free. Read errors raise."""
+    values = _parameters(env, aws_root)
+    name = "vpc-{StrippedRegion}-{Context}-{Descriptor}-{EnvironmentType}".format_map(values)
+    region = str(_entry(env, aws_root)["region"])
+    ec2 = factory("ec2", region)
+    if ec2.describe_vpcs(Filters=[{"Name": "tag:Name", "Values": [name]}])["Vpcs"]:
+        return None
+    quota = int(factory("service-quotas", region).get_service_quota(**VPC_QUOTA)["Quota"]["Value"])
+    used = _vpc_count(ec2)
+    if used < quota:
+        return None
+    return f"no free VPC slot for the network {name}: {used} of {quota} VPCs of the Region are in use"
+
+
 def check_prod_gates(
     factory: ClientFactory, environ: Mapping[str, str], aws_root: Path, clock: Clock, masker: Masker
 ) -> None:
@@ -252,6 +289,8 @@ def run_checks(
     masker: Masker,
     bucket: bool = False,
     require_secrets: bool = False,
+    tool: str = "cloudformation",
+    review_only: bool = False,
     aws_root: Path = AWS_ROOT,
     clock: Clock = _now,
 ) -> Report:
@@ -275,9 +314,9 @@ def run_checks(
         attempt("secrets present", lambda: check_secrets_present(environ))
         if report.failures:
             return report  # no AWS call is made with an empty role or account secret
-    attempt("IAC_TOOL", lambda: check_iac_tool(environ))
+    attempt("IAC_TOOL", lambda: check_iac_tool(environ, env, tool))
     attempt("cognito values", lambda: check_cognito(environ, masker))
-    attempt("NAT margin", lambda: check_nat_margin(env, aws_root, clock))
+    attempt("NAT margin", lambda: check_nat_margin(env, aws_root, clock, tool))
     try:
         account = verified_account(factory, masker)
         boundary = boundary_name(env, aws_root)
@@ -291,6 +330,16 @@ def run_checks(
     if bucket:
         parameter = str(read_registry(aws_root)["artifactsBucketParameter"])
         attempt("artifacts bucket", lambda: check_artifacts_bucket(factory, account, parameter, masker))
+    if tool == "terraform" and env == "dev":
+
+        def slot() -> None:
+            problem = vpc_slot_problem(env, factory, aws_root)
+            if problem and not review_only:
+                raise FrontCheckError(problem)
+            if problem:
+                report.warnings.append(problem)
+
+        attempt("VPC slot", slot)
     if env == "prod":
         attempt("prod gates", lambda: check_prod_gates(factory, environ, aws_root, clock, masker))
     return report
@@ -306,6 +355,8 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    parser.add_argument("--tool", choices=TOOLS, default="cloudformation")
+    parser.add_argument("--mode", choices=("deploy", "review-only"), default="deploy")
     parser.add_argument("--bucket", action="store_true", help="also check the SAM artifacts bucket")
     parser.add_argument("--require-secrets", action="store_true", help="ROLE_ARN and AWS_ACCOUNT_ID must be set")
     parser.add_argument("--profile")
@@ -324,6 +375,8 @@ def main(
             masker=masker,
             bucket=args.bucket,
             require_secrets=args.require_secrets,
+            tool=args.tool,
+            review_only=args.mode == "review-only",
             aws_root=aws_root,
             clock=clock,
         )
