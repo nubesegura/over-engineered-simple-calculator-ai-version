@@ -133,7 +133,7 @@ run "tool_and_gateway_match_the_reference" {
     condition = (
       aws_bedrock_guardrail.this.name == "bdrg-useast2-oecalc-ai-dev" && aws_bedrock_guardrail.this.kms_key_arn == var.kms_key_arn &&
       jsonencode(sort([for f in aws_bedrock_guardrail.this.content_policy_config[0].filters_config : "${f.type}:${f.input_strength}:${f.output_strength}"])) == jsonencode(["HATE:HIGH:HIGH", "INSULTS:HIGH:HIGH", "MISCONDUCT:HIGH:HIGH", "PROMPT_ATTACK:HIGH:NONE", "SEXUAL:HIGH:HIGH", "VIOLENCE:HIGH:HIGH"]) &&
-      jsonencode([for p in aws_bedrock_guardrail.this.sensitive_information_policy_config[0].pii_entities_config : "${p.type}:${p.action}"]) == jsonencode(["EMAIL:BLOCK", "PHONE:BLOCK", "NAME:BLOCK", "ADDRESS:BLOCK", "CREDIT_DEBIT_CARD_NUMBER:BLOCK"]) &&
+      jsonencode([for p in aws_bedrock_guardrail.this.sensitive_information_policy_config[0].pii_entities_config : "${p.type}:${p.action}"]) == jsonencode(["EMAIL:BLOCK", "PHONE:BLOCK", "NAME:BLOCK", "ADDRESS:BLOCK", "CREDIT_DEBIT_CARD_NUMBER:BLOCK", "AWS_ACCESS_KEY:BLOCK"]) &&
       can(regex("^Calculator guardrail, content [0-9a-f]{12}$", aws_bedrock_guardrail_version.this.description)) &&
       aws_bedrock_guardrail_version.this.skip_destroy
     )
@@ -177,7 +177,7 @@ run "harness_and_endpoint_match_the_reference" {
   assert {
     condition = (
       aws_bedrockagentcore_harness.this.harness_name == "agch_useast2_oecalc_ai_dev" &&
-      one(aws_bedrockagentcore_harness.this.system_prompt).text == "This agent supports the calculator service." &&
+      one(aws_bedrockagentcore_harness.this.system_prompt).text == "This agent supports a calculator service." &&
       aws_bedrockagentcore_harness.this.model[0].bedrock_model_config[0].model_id == "us.amazon.nova-2-lite-v1:0" &&
       aws_bedrockagentcore_harness.this.model[0].bedrock_model_config[0].api_format == "converse_stream" &&
       aws_bedrockagentcore_harness.this.model[0].bedrock_model_config[0].temperature == 0 &&
