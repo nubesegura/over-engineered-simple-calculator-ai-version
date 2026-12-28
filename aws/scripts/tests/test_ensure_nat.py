@@ -142,6 +142,8 @@ def test_ensure_nat_skips_when_lambda_not_yet_created() -> None:
     )
 
     ensure_nat(env="dev", ec2_client=mock_ec2, lambda_client=mock_lam)
+    with pytest.raises(ScriptError, match="ResourceNotFoundException"):
+        ensure_nat(env="dev", ec2_client=mock_ec2, lambda_client=mock_lam, required=True)
 
 
 def test_check_nat_margin_refuses_a_dev_start_inside_the_margin() -> None:

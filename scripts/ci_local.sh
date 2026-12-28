@@ -309,7 +309,7 @@ install_iac() {
   rm -rf "$work"
 }
 
-# The key policy that the security component generates (mocked account) against the fixture of the live dev key.
+# The key policy that the security component generates (mocked account) against the fixture of the reference policy.
 # A .tftest.hcl cannot read inside the kms-key block, so the policy is read from the verbose test output.
 check_key_policy() {
   local dir="$1"

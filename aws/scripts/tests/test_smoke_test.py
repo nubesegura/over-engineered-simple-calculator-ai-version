@@ -131,3 +131,19 @@ def test_main_returns_one_with_the_failure_and_two_for_bad_input(
         ["--env", "dev"], factory=FakeFactory(cloudformation=FakeDeployCfn("CREATE_COMPLETE")), environ={}
     )
     assert (bad, failed, "WEB_ORIGIN is empty" in capsys.readouterr().err) == (2, 1, True)
+
+
+def test_with_terraform_the_smoke_test_compares_the_harness_versions(capsys: pytest.CaptureFixture[str]) -> None:
+    class NoHarness:
+        def list_harnesses(self, **kwargs: Any) -> dict[str, Any]:
+            return {"harnesses": []}
+
+    curl = ScriptedCurl(*passing())
+    code = smoke_test.main(
+        ["--env", "dev"],
+        factory=FakeFactory(**{"bedrock-agentcore-control": NoHarness()}),
+        curl=curl,
+        environ={"WEB_ORIGIN": ORIGIN, "IAC_TOOL": "terraform"},
+    )
+    assert (code, curl.commands) == (1, [])
+    assert "the harness is not found" in capsys.readouterr().err

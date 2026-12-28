@@ -1,0 +1,102 @@
+{
+  "Statement": [
+    {
+      "Action": [
+        "ec2:DescribeNatGateways",
+        "ec2:DescribeRouteTables"
+      ],
+      "Effect": "Allow",
+      "Resource": "*",
+      "Sid": "ReadNetworkState"
+    },
+    {
+      "Action": "ec2:CreateNatGateway",
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:ec2:us-east-2:111122223333:subnet/subnet-mocked",
+        "arn:aws:ec2:us-east-2:111122223333:elastic-ip/eipalloc-mocked"
+      ],
+      "Sid": "UseOwnSubnetAndEipForNatGateway"
+    },
+    {
+      "Action": "ec2:CreateNatGateway",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/Name": "nat-useast2-oecalc-ai-dev",
+          "aws:RequestTag/app-name": "ai-calculator",
+          "aws:RequestTag/env-type": "dev",
+          "aws:RequestTag/project-name": "over-engineered-calculator",
+          "aws:RequestTag/repo-name": "over-engineered-simple-calculator-ai-version",
+          "aws:RequestTag/team-owner": "nube-segura"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:ec2:us-east-2:111122223333:natgateway/*",
+      "Sid": "CreateTaggedNatGateway"
+    },
+    {
+      "Action": "ec2:CreateTags",
+      "Condition": {
+        "StringEquals": {
+          "ec2:CreateAction": "CreateNatGateway"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:ec2:us-east-2:111122223333:natgateway/*",
+      "Sid": "TagNatGatewayOnCreate"
+    },
+    {
+      "Action": "ec2:DeleteNatGateway",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/Name": "nat-useast2-oecalc-ai-dev",
+          "aws:ResourceTag/env-type": "dev",
+          "aws:ResourceTag/repo-name": "over-engineered-simple-calculator-ai-version"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:ec2:us-east-2:111122223333:natgateway/*",
+      "Sid": "DeleteOwnNatGateway"
+    },
+    {
+      "Action": [
+        "ec2:CreateRoute",
+        "ec2:ReplaceRoute",
+        "ec2:DeleteRoute"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:ec2:us-east-2:111122223333:route-table/rtb-mocked",
+      "Sid": "ManagePrivateDefaultRoute"
+    },
+    {
+      "Action": "sqs:SendMessage",
+      "Effect": "Allow",
+      "Resource": "arn:aws:sqs:us-east-2:111122223333:sqs-useast2-oecalc-ai-dlq-dev",
+      "Sid": "SendFailedInvocationsToDeadLetterQueue"
+    },
+    {
+      "Action": [
+        "kms:GenerateDataKey",
+        "kms:Decrypt"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "sqs.us-east-2.amazonaws.com"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:kms:us-east-2:111122223333:key/mocked",
+      "Sid": "UseEnvironmentKeyForQueue"
+    },
+    {
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:logs:us-east-2:111122223333:log-group:/aws/lambda/fnc-useast2-oecalc-ai-nat-scheduler-dev:*",
+      "Sid": "WriteOwnLogs"
+    }
+  ],
+  "Version": "2012-10-17"
+}

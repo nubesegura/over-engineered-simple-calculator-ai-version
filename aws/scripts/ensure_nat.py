@@ -166,8 +166,12 @@ def ensure_nat(
     ec2_client: Any | None = None,
     lambda_client: Any | None = None,
     function_name: str | None = None,
+    required: bool = False,
 ) -> None:
-    """Ensure NAT gateway is active for the given environment."""
+    """Ensure NAT gateway is active for the given environment.
+
+    A missing scheduler function is skipped (first deploy of the CloudFormation stack) unless `required`.
+    """
     ec2 = ec2_client or boto3.client("ec2", region_name=region)
     lam = lambda_client or boto3.client("lambda", region_name=region)
 
@@ -191,7 +195,7 @@ def ensure_nat(
     try:
         turn_on_via_lambda(lam, function_name)
     except ClientError as exc:
-        if error_code(exc) == "ResourceNotFoundException":
+        if error_code(exc) == "ResourceNotFoundException" and not required:
             print_line(
                 "NAT scheduler function does not exist yet (initial stack deploy). Skipping pre-deploy NAT turn-on."
             )

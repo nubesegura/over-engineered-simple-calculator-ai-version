@@ -278,7 +278,7 @@ def test_destroy_turns_the_nat_off_again_even_when_the_unit_is_gone(
 
 def test_a_harness_still_listed_fails_the_agent_step(tmp_path: Path, noon: None) -> None:
     world = DestroyWorld()
-    world.harnesses = [{"harnessName": tf_deploy.HARNESS_NAME}]
+    world.harnesses = [{"harnessName": tf_deploy.HARNESS_NAME, "harnessId": "h-1"}]
     with pytest.raises(ScriptError, match="harness still exists"):
         destroy(world, tmp_path, "destroy", "agent")
     assert world.removed == []
