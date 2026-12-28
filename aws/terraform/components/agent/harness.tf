@@ -112,7 +112,7 @@ resource "aws_bedrockagentcore_harness" "this" {
 
   # Required by the provider; the application sends its own prompt on every call.
   system_prompt {
-    text = "This agent supports the calculator service."
+    text = "This agent supports a calculator service."
   }
 
   environment {
