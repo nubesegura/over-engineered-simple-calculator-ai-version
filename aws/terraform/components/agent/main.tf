@@ -251,6 +251,18 @@ resource "aws_iam_role_policy" "gateway" {
   })
 }
 
+# `CreateGateway` uses the key with the new role and the provider does not retry that refusal. Built in, so no new
+# provider, and it only runs when the resource is created. A failed sleep does not taint it: the plan guard would
+# refuse the replacement.
+resource "terraform_data" "gateway_iam_wait" {
+  provisioner "local-exec" {
+    command    = "sleep 60"
+    on_failure = continue
+  }
+
+  depends_on = [aws_iam_role_policy.gateway]
+}
+
 resource "aws_bedrockagentcore_gateway" "this" {
   name            = "agcg-${local.name_scope}-calc-${var.env_type}"
   description     = "Gateway of the deterministic calculation tool"
@@ -259,7 +271,7 @@ resource "aws_bedrockagentcore_gateway" "this" {
   role_arn        = aws_iam_role.gateway.arn
   kms_key_arn     = var.kms_key_arn
 
-  depends_on = [aws_iam_role_policy.gateway]
+  depends_on = [terraform_data.gateway_iam_wait]
 }
 
 resource "aws_bedrockagentcore_gateway_target" "this" {

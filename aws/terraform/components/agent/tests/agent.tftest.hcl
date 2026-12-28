@@ -261,6 +261,15 @@ run "harness_and_endpoint_match_the_reference" {
     )
     error_message = "Explicit dependencies, or awscc used beyond the endpoint"
   }
+
+  # A creation from zero fails without the wait between the gateway role policy and the gateway.
+  assert {
+    condition = terraform_data.gateway_iam_wait.id != "" && (
+      can(regex("command += \"sleep 60\"[^}]*\\}\\s*depends_on = \\[aws_iam_role_policy\\.gateway\\]", regex("(?ms)^resource \"terraform_data\" \"gateway_iam_wait\" \\{(.*?)^\\}", file("main.tf"))[0])) &&
+      can(regex("depends_on = \\[terraform_data\\.gateway_iam_wait\\]", regex("(?ms)^resource \"aws_bedrockagentcore_gateway\" \"this\" \\{(.*?)^\\}", file("main.tf"))[0]))
+    )
+    error_message = "The IAM wait must stay between the gateway role policy and the gateway"
+  }
 }
 
 # The description is what replaces the version (the provider marks it "requires replace").
