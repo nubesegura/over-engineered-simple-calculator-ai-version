@@ -13,7 +13,14 @@ COMMIT = "6fc6f15a176081403b0210b0c84cfc56a0f6e00f"
 BLOCK = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/vpc?ref=v0.11.0"
 
 
+def unit_file(root: Path, unit: str) -> Path:
+    return root / "aws" / "terraform" / "environments" / "dev" / "us-east-2" / unit / "terragrunt.hcl"
+
+
 def tree(root: Path, source: str, pins: str = f"# comment\nv0.11.0 {COMMIT}\n") -> Path:
+    for unit in block_pins.UNITS:
+        unit_file(root, unit).parent.mkdir(parents=True)
+        unit_file(root, unit).write_text("", encoding="utf-8")
     folder = root / "aws" / "terraform" / "components" / "network"
     folder.mkdir(parents=True)
     (folder / "main.tf").write_text(
@@ -42,10 +49,29 @@ def test_the_recorded_commit_of_the_tag_passes(tmp_path: Path, monkeypatch: pyte
 def test_a_local_component_source_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     remote_at(monkeypatch, COMMIT)
     root = tree(tmp_path, BLOCK)
-    unit = root / "aws" / "terraform" / "environments" / "terragrunt.hcl"
-    unit.parent.mkdir()
-    unit.write_text('source = "${get_repo_root()}/aws/terraform//components/network"\n', encoding="utf-8")
+    unit_file(root, "edge/api").write_text(
+        'source = "${get_repo_root()}/aws/terraform//components/network"\n', encoding="utf-8"
+    )
     assert block_pins.main(root, "remote") == 0
+
+
+@pytest.mark.parametrize(("unit", "problem"), [("edge/api", "is missing"), ("edge/extra", "is not one of the six")])
+def test_a_missing_or_extra_unit_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], unit: str, problem: str
+) -> None:
+    remote_at(monkeypatch, COMMIT)
+    root = tree(tmp_path, BLOCK)
+    if unit in block_pins.UNITS:
+        unit_file(root, unit).unlink()
+    else:
+        unit_file(root, unit).parent.mkdir(parents=True)
+        unit_file(root, unit).write_text("", encoding="utf-8")
+    assert block_pins.main(root, "remote") == 1
+    assert f"dev/us-east-2/{unit} {problem}" in capsys.readouterr().out
+
+
+def test_the_dev_tree_of_this_repository_has_the_six_units() -> None:
+    assert block_pins.unit_problems(Path(__file__).resolve().parents[2] / "terraform") == []
 
 
 def test_a_tag_that_points_to_another_commit_fails(

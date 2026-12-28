@@ -231,6 +231,14 @@ def test_untagged_colliding_names_are_leftovers(world: World) -> None:
     assert (code, "LEFT OVER: 4" in out.text) == (1, True)
 
 
+def test_ids_are_hidden_in_the_listed_resources_and_names(world: World) -> None:
+    world.resources = [f"arn:aws:xray:us-east-2:{ACCOUNT}:guardrail/abcdefgh"]
+    world.log_groups = ["/aws/bedrock-agentcore/runtimes/harness_agch_useast2_oecalc_ai_dev-AbCdEf1234-DEFAULT"]
+    _, out, _ = check(world)
+    assert "xray:guardrail/***" in out.text and "oecalc_ai_dev-***-DEFAULT" in out.text
+    assert "abcdefgh" not in out.text and "AbCdEf1234" not in out.text
+
+
 def test_the_certificate_contract_of_shared_resources_is_not_a_leftover(world: World) -> None:
     world.parameters = {"/oecalc/dev/ai-certificate-arn": CERTIFICATE}
     world.resources = [CERTIFICATE, f"arn:aws:ssm:us-east-2:{ACCOUNT}:parameter/oecalc/dev/ai-certificate-arn"]

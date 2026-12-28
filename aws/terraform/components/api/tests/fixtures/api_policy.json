@@ -1,0 +1,85 @@
+{
+  "Statement": [
+    {
+      "Action": [
+        "bedrock-agentcore:InvokeHarness",
+        "bedrock-agentcore:InvokeAgentRuntime"
+      ],
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:bedrock-agentcore:us-east-2:111122223333:harness/agch_mock-0000000000",
+        "arn:aws:bedrock-agentcore:us-east-2:111122223333:harness/agch_mock-0000000000/harness-endpoint/live"
+      ],
+      "Sid": "InvokeHarness"
+    },
+    {
+      "Action": "bedrock-agentcore:InvokeGateway",
+      "Effect": "Allow",
+      "Resource": "arn:aws:bedrock-agentcore:us-east-2:111122223333:gateway/agcg-calc-mock",
+      "Sid": "InvokeGateway"
+    },
+    {
+      "Action": "bedrock:ApplyGuardrail",
+      "Effect": "Allow",
+      "Resource": "arn:aws:bedrock:us-east-2:111122223333:guardrail/gr1234567890",
+      "Sid": "ApplyGuardrail"
+    },
+    {
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:dynamodb:us-east-2:111122223333:table/tb-useast2-oecalc-ai-quota-dev",
+      "Sid": "ReadAndWriteQuotaTable"
+    },
+    {
+      "Action": [
+        "kms:Decrypt",
+        "kms:GenerateDataKey"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "dynamodb.us-east-2.amazonaws.com"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:kms:us-east-2:111122223333:key/mocked",
+      "Sid": "UseKeyForQuotaTable"
+    },
+    {
+      "Action": "kms:Decrypt",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "bedrock.us-east-2.amazonaws.com"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:kms:us-east-2:111122223333:key/mocked",
+      "Sid": "UseKeyForGuardrail"
+    },
+    {
+      "Action": [
+        "ec2:CreateNetworkInterface",
+        "ec2:DescribeNetworkInterfaces",
+        "ec2:DeleteNetworkInterface",
+        "ec2:AssignPrivateIpAddresses",
+        "ec2:UnassignPrivateIpAddresses"
+      ],
+      "Effect": "Allow",
+      "Resource": "*",
+      "Sid": "ManageNetworkInterfaces"
+    },
+    {
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:logs:us-east-2:111122223333:log-group:/aws/lambda/fnc-useast2-oecalc-ai-api-dev:*",
+      "Sid": "WriteOwnLogs"
+    }
+  ],
+  "Version": "2012-10-17"
+}

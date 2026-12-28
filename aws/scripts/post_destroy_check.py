@@ -46,6 +46,7 @@ from iac_common import (
     aws_error,
     environment_entry,
     error_code,
+    hide_ids,
     make_client_factory,
     print_line,
     read_json_object,
@@ -195,9 +196,9 @@ class Findings:
 
 
 def _short(arn: str) -> str:
-    """`service:resource` of an ARN, without partition, region or account."""
+    """`service:resource` of an ARN, without partition, region, account or resource ids."""
     parts = arn.split(":", 5)
-    return f"{parts[2]}:{parts[5]}" if len(parts) > 5 else arn
+    return hide_ids(f"{parts[2]}:{parts[5]}" if len(parts) > 5 else arn)
 
 
 def _present(read: Callable[[], object]) -> bool:
@@ -310,9 +311,9 @@ def _check_names(findings: Findings, names: Names, factory: ClientFactory, regio
     ]
     for label, lookup in lookups:
         try:
-            findings.left += [("untagged name", item) for item in lookup()]
+            findings.left += [("untagged name", hide_ids(item)) for item in lookup()]
         except (ClientError, BotoCoreError) as exc:
-            findings.unconfirmed.append(("read failed", f"{label} ({aws_error(exc)})"))
+            findings.unconfirmed.append(("read failed", f"{hide_ids(label)} ({aws_error(exc)})"))
 
 
 def _check_states(findings: Findings, env: str, factory: ClientFactory, aws_root: Path) -> None:

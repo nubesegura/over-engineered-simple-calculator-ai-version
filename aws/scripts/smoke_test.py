@@ -3,10 +3,11 @@
 
     python aws/scripts/smoke_test.py --env dev|prod [--tries 10] [--interval 15]
 
-The script reads the root output `ApiRegionalDomainName` itself and masks it before use; nothing is handed over
-through `GITHUB_OUTPUT`. The API host is `ai.` plus the host of the first origin of `WEB_ORIGIN` (environment).
-curl connects to the regional endpoint (`--connect-to`) while SNI and Host stay the API host, so the certificate is
-checked too:
+The script reads the regional endpoint itself and masks it before use; nothing is handed over through
+`GITHUB_OUTPUT`. It comes from the root stack output `ApiRegionalDomainName` or, with `IAC_TOOL=terraform`, from the
+output `api_regional_domain_name` of the API unit, read from its state. The API host is `ai.` plus the host of the
+first origin of `WEB_ORIGIN` (environment). curl connects to the regional endpoint (`--connect-to`) while SNI and Host
+stay the API host, so the certificate is checked too:
 
 1. A POST without a token must answer exactly 401 (the authorizer).
 2. An OPTIONS preflight without a token must answer 200 or 204 with `access-control-allow-origin` equal to the
@@ -24,6 +25,7 @@ Exit code 0 when all pass, 1 when one does not, 2 on bad input.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -50,9 +52,12 @@ from iac_common import (
 )
 from mask import Masker
 from tf_harness import check_live_version
+from tf_state_checks import STATE_REGION, STATE_SUFFIX, list_state_keys, read_state_bucket, state_prefix
 
 POST_PATH = "/calculate"
 OUTPUT_KEY = "ApiRegionalDomainName"
+UNIT_OUTPUT = "api_regional_domain_name"
+API_UNIT = "edge/api"
 API_HOST_LABEL = "ai"
 DEFAULT_TRIES = 10
 DEFAULT_INTERVAL_SECONDS = 15
@@ -209,18 +214,42 @@ def api_host_and_origin(environ: Mapping[str, str], masker: Masker) -> tuple[str
     return api_host, first
 
 
-def regional_target(env: str, factory: ClientFactory, masker: Masker, aws_root: Path) -> str:
-    """The regional endpoint name of the API custom domain from the root outputs, masked before use."""
-    entry = environment_entry(read_registry(aws_root), env)
+def unit_target(env: str, region: str, factory: ClientFactory, aws_root: Path) -> str:
+    """The output of the API unit, read from its state: no Terragrunt run and none of its variables are needed."""
+    bucket = read_state_bucket(factory)
+    s3 = factory("s3", STATE_REGION)
+    key = f"{state_prefix(env, aws_root)}{region}/{API_UNIT}{STATE_SUFFIX}"
+    try:
+        for found in list_state_keys(s3, bucket, key):
+            return str(json.load(s3.get_object(Bucket=bucket, Key=found)["Body"])["outputs"][UNIT_OUTPUT]["value"])
+    except (ClientError, BotoCoreError) as exc:
+        raise ScriptError(f"cannot read the state of {API_UNIT}: {aws_error(exc)}") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ScriptError(f"the unit {API_UNIT} has no output {UNIT_OUTPUT}") from exc
+    raise ScriptError(f"the unit {API_UNIT} has no output {UNIT_OUTPUT}: it has no state")
+
+
+def stack_target(entry: Mapping[str, object], factory: ClientFactory) -> str:
+    """The output of the root stack."""
     try:
         outputs = factory("cloudformation", str(entry["region"])).describe_stacks(StackName=str(entry["rootStack"]))[
             "Stacks"
         ][0]["Outputs"]
-        value = next(str(item["OutputValue"]) for item in outputs if item["OutputKey"] == OUTPUT_KEY)
+        return next(str(item["OutputValue"]) for item in outputs if item["OutputKey"] == OUTPUT_KEY)
     except (ClientError, BotoCoreError) as exc:
         raise ScriptError(f"cannot read the root stack outputs: {aws_error(exc)}") from exc
     except (KeyError, IndexError, StopIteration) as exc:
         raise ScriptError(f"the root stack has no output {OUTPUT_KEY}") from exc
+
+
+def regional_target(env: str, factory: ClientFactory, masker: Masker, aws_root: Path, tool: str = "") -> str:
+    """The regional endpoint name of the API custom domain, from the outputs of the tool, masked before use."""
+    entry = environment_entry(read_registry(aws_root), env)
+    if tool == "terraform":
+        value = unit_target(env, str(entry["region"]), factory, aws_root)
+    else:
+        value = stack_target(entry, factory)
+    value = validate_name("regional endpoint name", value)  # first: `none` must not become a mask
     masker.mask(value, always=True)
     return value
 
@@ -252,14 +281,15 @@ def main(
         require_environment(args.env)
         host, origin = api_host_and_origin(variables, masker)
         clients = factory or make_client_factory()
-        if variables.get("IAC_TOOL") == "terraform":
+        tool = variables.get("IAC_TOOL", "")
+        if tool == "terraform":
             region = str(environment_entry(read_registry(aws_root), args.env)["region"])
             version = check_live_version(clients("bedrock-agentcore-control", region), args.env)
             print_line(f"the live endpoint is on harness version {version}")
-        target = regional_target(args.env, clients, masker, aws_root)
+        target = regional_target(args.env, clients, masker, aws_root, tool)
         run_smoke_test(
             host,
-            validate_name("regional endpoint name", target),
+            target,
             origin,
             curl=curl,
             sleep=sleep,

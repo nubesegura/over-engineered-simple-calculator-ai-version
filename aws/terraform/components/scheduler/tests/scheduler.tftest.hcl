@@ -1,5 +1,5 @@
 # Scheduler component against nested/scheduler.yaml with the dev values. Every provider value is mocked.
-# fixtures/nat_fnc_policy.json is the live dev policy of the function role, with fake ids.
+# fixtures/nat_fnc_policy.json is the reference policy of the function role, with fake ids.
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
     defaults = { account_id = "111122223333" }

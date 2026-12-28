@@ -14,7 +14,7 @@ import tf_deploy
 import tf_guard
 import tf_harness
 from fakes import Output
-from iac_common import ScriptError
+from iac_common import ScriptError, hide_ids
 
 __all__ = ["noon"]
 
@@ -54,7 +54,7 @@ class Harness(DestroyWorld):
 
 
 def deploy(world: Harness, root: Path, mode: str = "deploy", seconds: float = 2000) -> Output:
-    run = make_run(unit_tree(root, AGENT), Output(), seconds)
+    run = make_run(unit_tree(root), Output(), seconds)
     policy = tf_guard.load_policy()
     tf_deploy.deploy(run, mode, "agent", factory=world.factory(), policy=policy, sleep=lambda _s: None)
     assert isinstance(run.emit, Output)
@@ -193,7 +193,7 @@ def test_the_destroy_deletes_an_untracked_endpoint_before_the_unit(
         world.harnesses = []
 
     monkeypatch.setattr(tf_deploy, "plan_and_apply", unit_destroy)
-    destroy(world, unit_tree(tmp_path, AGENT), mode, "agent")
+    destroy(world, unit_tree(tmp_path), mode, "agent")
     assert seen == [calls]
 
 
@@ -204,6 +204,27 @@ def test_resource_ids_are_hidden_in_an_error_line(tmp_path: Path) -> None:
     stderr = f"Error: {ids} {uuid} mrk-{'a1' * 16} stay: vpc-useast2-oecalc-ai-dev"
     hidden = tf_deploy._failure(make_run(tmp_path, Output()), stderr)
     assert hidden == "*** " * (len(kinds) + 2) + "stay: vpc-useast2-oecalc-ai-dev"
+
+
+@pytest.mark.parametrize(
+    ("text", "hidden"),
+    [
+        ("bedrock:guardrail/abcdefgh", "bedrock:guardrail/***"),
+        ("Guardrail Version (a1b2c3d4e5f6,1)", "Guardrail Version (***,1)"),
+        ("gateway agcg-useast2-oecalc-ai-calc-dev-abcdefghij", "gateway agcg-useast2-oecalc-ai-calc-dev-***"),
+        ("harness/h_1/harness-endpoint/live", "harness/***/harness-endpoint/live"),
+        (
+            "runtimes/harness_agch_useast2_oecalc_ai_dev-AbCdEf1234-live",
+            "runtimes/harness_agch_useast2_oecalc_ai_dev-***-live",
+        ),
+        ("apigateway:/restapis/a1b2c3/stages/api", "apigateway:/restapis/***/stages/api"),
+        ("stk-useast2-oecalc-ai-dev-AgentStack-1A2B3C", "stk-useast2-oecalc-ai-dev-AgentStack-1A2B3C"),
+        ("Call to base64sha256 failed", "Call to base64sha256 failed"),
+        ("send to (a.b@example.com) failed", "send to *** failed"),
+    ],
+)
+def test_guardrail_gateway_harness_and_api_ids_are_hidden(text: str, hidden: str) -> None:
+    assert hide_ids(text) == hidden
 
 
 def test_the_terraform_smoke_test_needs_the_endpoint_on_the_harness_version() -> None:

@@ -1,5 +1,5 @@
 # Security component against the CloudFormation dev reference. Every provider value is mocked; no AWS calls.
-# fixtures/key_policy.json is the live dev key policy of the CloudFormation stack, with a fake account id.
+# fixtures/key_policy.json is the reference key policy of the CloudFormation stack, with a fake account id.
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
     defaults = { account_id = "111122223333" }

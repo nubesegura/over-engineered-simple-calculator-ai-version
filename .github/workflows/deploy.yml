@@ -314,10 +314,9 @@ jobs:
           role-duration-seconds: 3600
           aws-region: ${{ vars.AWS_REGION }}
 
-      # The script reads the outputs itself; nothing is handed over through GITHUB_OUTPUT. With Terraform it runs
-      # once the API unit is part of the commit.
+      # The script reads the outputs itself; nothing is handed over through GITHUB_OUTPUT.
       - name: Smoke test
-        if: ${{ inputs.mode == 'deploy' && (env.IAC_TOOL == 'cloudformation' || hashFiles('aws/terraform/environments/dev/us-east-2/edge/api/terragrunt.hcl') != '') }}
+        if: ${{ inputs.mode == 'deploy' }}
         env:
           TARGET: ${{ inputs.environment }}
           AWS_REGION: ${{ vars.AWS_REGION }}

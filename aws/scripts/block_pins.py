@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Check that every Terraform and Terragrunt source is a shared block at a recorded release, or a local component.
+"""Check the Terraform tree: the six units of dev, and every source a shared block at a recorded release or a local
+component.
+
+The units under `aws/terraform/environments` must be exactly those of `UNITS`, in `dev/us-east-2`.
 
 A block is pinned with `?ref=vX.Y.Z` and the commit of that tag must equal the one in `aws/terraform/block-pins.txt`,
 so a moved tag fails. The check is strict on purpose: every `source =` in a `.tf` or `.hcl` file, comments included,
@@ -10,7 +13,7 @@ Usage (repository root; `BLOCKS_REMOTE` overrides the repository of the blocks):
 
     python aws/scripts/block_pins.py
 
-Exit codes: 0 every source and pin is right; 1 a problem, or a file or the remote cannot be read.
+Exit codes: 0 the units and every source and pin are right; 1 a problem, or a file or the remote cannot be read.
 """
 
 from __future__ import annotations
@@ -32,6 +35,15 @@ BLOCK = re.compile(
 LOCAL = re.compile(r"hashicorp/(?:aws|awscc)|\$\{get_repo_root\(\)\}/aws/terraform//components/[a-z0-9-]+")
 SHA = re.compile(r"[0-9a-f]{40}")
 SKIPPED = frozenset({".terraform", ".terragrunt-cache", ".terraform.lock.hcl"})
+UNITS = (
+    "platform/security",
+    "platform/network",
+    "platform/data",
+    "services/scheduler",
+    "services/agent",
+    "edge/api",
+)
+UNITS_FOLDER = "dev/us-east-2"
 
 
 def scan(tree: Path) -> tuple[set[str], list[str]]:
@@ -61,6 +73,19 @@ def scan(tree: Path) -> tuple[set[str], list[str]]:
     return refs, problems
 
 
+def unit_problems(tree: Path) -> list[str]:
+    """A unit that is missing, or one more than the six."""
+    environments = tree / "environments"
+    found = {
+        path.parent.relative_to(environments).as_posix()
+        for path in environments.rglob("terragrunt.hcl")
+        if not SKIPPED.intersection(path.parts)
+    }
+    expected = {f"{UNITS_FOLDER}/{unit}" for unit in UNITS}
+    missing = [f"{environments}: unit {unit} is missing" for unit in sorted(expected - found)]
+    return missing + [f"{environments}: unit {unit} is not one of the six" for unit in sorted(found - expected)]
+
+
 def tag_commit(remote: str, ref: str) -> str:
     """The commit of a tag (an annotated tag lists it on the peeled line, which sorts last); empty when absent."""
     listed = subprocess.run(  # noqa: S603
@@ -77,6 +102,7 @@ def tag_commit(remote: str, ref: str) -> str:
 def check(root: Path, remote: str) -> list[str]:
     tree = root / "aws" / "terraform"
     refs, problems = scan(tree)
+    problems += unit_problems(tree)
     pins = [line.split() for line in (tree / "block-pins.txt").read_text(encoding="utf-8").splitlines()]
     for ref in sorted(refs):
         recorded = [row[1] for row in pins if len(row) == 2 and row[0] == ref]
