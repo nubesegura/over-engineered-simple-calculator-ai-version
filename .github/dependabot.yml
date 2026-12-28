@@ -39,3 +39,20 @@ updates:
         applies-to: security-updates
         patterns:
           - '*'
+
+  - package-ecosystem: terraform
+    directories:
+      - /aws/terraform/components/data
+      - /aws/terraform/components/network
+      - /aws/terraform/components/security
+      - /aws/terraform/environments/dev/us-east-2/platform/data
+      - /aws/terraform/environments/dev/us-east-2/platform/network
+      - /aws/terraform/environments/dev/us-east-2/platform/security
+    patterns:
+      - '*'
+    multi-ecosystem-group: weekly
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - '*'

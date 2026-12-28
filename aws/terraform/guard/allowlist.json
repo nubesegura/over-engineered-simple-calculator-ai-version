@@ -1,0 +1,15 @@
+{
+  "description": "Units the plan guard knows and, per unit, the only addresses that a deploy may replace or whose deposed copy it may delete. A type of denylist.json is refused even when an entry names it.",
+  "units": {
+    "platform/security": [],
+    "platform/network": [],
+    "platform/data": [],
+    "services/scheduler": [],
+    "services/agent": [
+      { "type": "aws_bedrock_guardrail_version", "address": "aws_bedrock_guardrail_version.this" }
+    ],
+    "edge/api": [
+      { "type": "aws_api_gateway_deployment", "address": "aws_api_gateway_deployment.this" }
+    ]
+  }
+}

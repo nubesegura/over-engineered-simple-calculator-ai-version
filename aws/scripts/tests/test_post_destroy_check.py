@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from test_tf_state_checks import FakeState
 
 import post_destroy_check
 from fakes import FakeFactory, Output, client_error
@@ -28,6 +29,12 @@ class World:
         self.key_missing = False
         self.nat_filters: list[Any] = []
         self.pages = 0
+        self.gone = False
+        self.read_error = ""
+        self.alias_exists = False
+        self.parameters: dict[str, str] = {}
+        self.log_groups: list[str] = []
+        self.state = FakeState()
 
     def get_resources(self, **kwargs: Any) -> dict[str, Any]:
         self.pages += 1
@@ -41,12 +48,37 @@ class World:
         return {"Addresses": self.addresses}
 
     def describe_key(self, **kwargs: Any) -> dict[str, Any]:
+        if kwargs["KeyId"].startswith("alias/") and not self.alias_exists:
+            raise client_error("NotFoundException", operation="DescribeKey")
         if self.key_missing:
             raise client_error("NotFoundException", operation="DescribeKey")
         return {"KeyMetadata": {"KeyState": self.key_state}}
 
+    def describe_table(self, **kwargs: Any) -> dict[str, Any]:
+        if self.read_error:
+            raise client_error(self.read_error, operation="DescribeTable")
+        if self.gone:
+            raise client_error("ResourceNotFoundException", operation="DescribeTable")
+        return {"Table": {}}
+
+    def describe_security_group_rules(self, **kwargs: Any) -> dict[str, Any]:
+        return {"SecurityGroupRules": [] if self.gone else [{}]}
+
+    def get_parameter(self, **kwargs: Any) -> dict[str, Any]:
+        if kwargs["Name"] == "/addons/org/tfstate/bucket-name":
+            return {"Parameter": {"Value": "bucket-state-1"}}
+        if kwargs["Name"] not in self.parameters:
+            raise client_error("ParameterNotFound", operation="GetParameter")
+        return {"Parameter": {"Value": self.parameters[kwargs["Name"]]}}
+
+    def describe_log_groups(self, **kwargs: Any) -> dict[str, Any]:
+        prefix = kwargs["logGroupNamePrefix"]
+        return {"logGroups": [{"logGroupName": n} for n in self.log_groups if n.startswith(prefix)]}
+
     def factory(self) -> FakeFactory:
-        return FakeFactory(resourcegroupstaggingapi=self, ec2=self, kms=self)
+        return FakeFactory(
+            resourcegroupstaggingapi=self, ec2=self, kms=self, dynamodb=self, ssm=self, logs=self, s3=self.state
+        )
 
 
 @pytest.fixture
@@ -155,3 +187,64 @@ def test_an_unknown_environment_is_refused_and_an_unexpected_error_is_named_only
     out = Output()
     code = post_destroy_check.main(["--repo-name", REPOSITORY, "--env", "dev"], factory=Odd().factory(), emit=out)
     assert (code, "unexpected ValueError" in out.text, ACCOUNT in out.text) == (2, True, False)
+
+
+RULE = f"arn:aws:ec2:us-east-2:{ACCOUNT}:security-group-rule/sgr-0fake1"
+UNKNOWN = f"arn:aws:xray:us-east-2:{ACCOUNT}:group/fake"
+CERTIFICATE = f"arn:aws:acm:us-east-2:{ACCOUNT}:certificate/fake"
+
+
+@pytest.mark.parametrize("arn", [TABLE, RULE])
+def test_a_stale_index_entry_is_not_counted(world: World, arn: str) -> None:
+    world.resources, world.gone = [arn], True
+    code, out, _ = check(world)
+    assert (code, "Already gone (not counted): 1" in out.text) == (0, True)
+
+
+def test_a_live_security_group_rule_is_a_leftover(world: World) -> None:
+    world.resources = [RULE]
+    assert check(world)[0] == 1
+
+
+def test_a_type_without_a_direct_read_is_never_gone(world: World) -> None:
+    world.resources, world.gone = [UNKNOWN], True
+    code, out, _ = check(world)
+    assert (code, "no direct read: xray:group/fake" in out.text) == (1, True)
+
+
+def test_a_read_error_is_not_confirmed_and_never_gone(world: World) -> None:
+    world.resources, world.read_error = [TABLE], "AccessDeniedException"
+    code, out, waits = check(world, retries=2)
+    assert (code, waits) == (2, [5])
+    assert "dynamodb:table/tbl-fake-dev (AccessDeniedException)" in out.text
+    assert "Already gone (not counted): 0" in out.text
+
+
+def test_untagged_colliding_names_are_leftovers(world: World) -> None:
+    world.alias_exists = True
+    world.parameters = {
+        "/oecalc/dev/api-backends/ai/dns-name": "none",
+        "/oecalc/dev/api-backends/ai/hosted-zone-id": "none",
+    }
+    world.log_groups = ["/aws/bedrock-agentcore/runtimes/harness_agch_useast2_oecalc_ai_dev-fake-DEFAULT"]
+    code, out, _ = check(world)
+    assert (code, "LEFT OVER: 4" in out.text) == (1, True)
+
+
+def test_the_certificate_contract_of_shared_resources_is_not_a_leftover(world: World) -> None:
+    world.parameters = {"/oecalc/dev/ai-certificate-arn": CERTIFICATE}
+    world.resources = [CERTIFICATE, f"arn:aws:ssm:us-east-2:{ACCOUNT}:parameter/oecalc/dev/ai-certificate-arn"]
+    code, out, _ = check(world)
+    assert (code, "Owned by shared-resources (not counted): 2" in out.text) == (0, True)
+
+
+@pytest.mark.parametrize(
+    ("resources", "errors", "code"),
+    [([], {}, 0), ([{"mode": "managed"}], {}, 1), ([], {"list_objects_v2": "AccessDenied"}, 2)],
+)
+def test_a_state_with_a_managed_resource_is_a_leftover(
+    world: World, resources: list[dict[str, str]], errors: dict[str, str], code: int
+) -> None:
+    key = f"{REPOSITORY}/dev/us-east-2/platform/data/terraform.tfstate"
+    world.state = FakeState({key: resources}, **errors)
+    assert check(world)[0] == code

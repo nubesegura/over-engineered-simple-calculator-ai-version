@@ -13,6 +13,7 @@
    the harness are released only after its deletion completes.
 
 Only dev can be destroyed. The typed repository name is checked by the workflow. `IAC_TOOL` is not read.
+The Terraform destroy (`tf_deploy.py destroy`) runs the same checks and NAT steps through `clear_the_way`.
 Identifiers are masked before use and never printed.
 
 Exit codes: 0 done; 1 refused or failed (the message names the cause, never a value).
@@ -238,6 +239,74 @@ def _plan(env: str, found: RootOutputs | None, factory: ClientFactory, region: s
     return lines
 
 
+def _settings(env: str, aws_root: Path) -> tuple[str, str, Mapping[str, Any], dict[str, str]]:
+    """Root stack, repository, parameter values and contract names of dev; any other environment is refused."""
+    if env != DESTROYABLE_ENV:
+        raise ScriptError(f"refusing: only {DESTROYABLE_ENV} can be destroyed")
+    registry = read_registry(aws_root)
+    entry = environment_entry(registry, env)
+    parameters = read_json_object(aws_root / "cloudformation" / str(entry["parameters"]), "parameter file")
+    values = parameters.get("Parameters") or {}
+    names = {"env": env, "context": str(values.get("Context", "")), "descriptor": str(values.get("Descriptor", ""))}
+    if not names["context"] or not names["descriptor"]:
+        raise ScriptError("Context or Descriptor is missing in the parameter file")
+    return str(entry["rootStack"]), str(registry["repository"]), values, names
+
+
+def _terraform_network(ec2: Any, values: Mapping[str, Any], masker: Masker) -> RootOutputs | None:
+    """What the root outputs give the CloudFormation path, found by name; None when the VPC does not exist."""
+    stem = "{StrippedRegion}-{Context}-{Descriptor}".format_map(values)
+    env = values["EnvironmentType"]
+    with _aws("read the VPC"):
+        vpcs = ec2.describe_vpcs(Filters=[{"Name": "tag:Name", "Values": [f"vpc-{stem}-{env}"]}])["Vpcs"]
+    if not vpcs:
+        return None
+    vpc_id = str(vpcs[0]["VpcId"])
+    masker.mask(vpc_id, always=True)
+    return RootOutputs(vpc_id=vpc_id, scheduler=f"fnc-{stem}-nat-scheduler-{env}")
+
+
+def clear_the_way(
+    env: str,
+    *,
+    mode: str,
+    region: str,
+    factory: ClientFactory,
+    emit: Emit,
+    sleep: Sleep,
+    masker: Masker,
+    check_margin: bool,
+    aws_root: Path = AWS_ROOT,
+    clock: Callable[[], datetime] | None = None,
+) -> None:
+    """What a Terraform destroy step does before it plans: margin, alias, NAT and blockers.
+
+    In mode `plan` it only reads. `check_margin` belongs to the first step of a run: the margin covers the whole
+    job, so a later step must not apply it again. A NAT that is absent is already off.
+    """
+    _, repository, values, names = _settings(env, aws_root)
+    if mode == "destroy" and check_margin:
+        check_destroy_margin(env, aws_root, clock, "terraform")
+    emit(check_alias_contract(env, factory, region, names, masker))
+    ec2 = factory("ec2", region)
+    found = _terraform_network(ec2, values, masker)
+    if found is None:
+        emit("no network: there is no NAT gateway")
+        return
+    live = live_nat_count(ec2, found.vpc_id)
+    if mode == "plan":
+        emit(f"NAT gateways live (would be turned off and awaited): {live}")
+        emit(guardduty_blockers(ec2, found.vpc_id) or "no GuardDuty-managed endpoint or security group")
+        return
+    if live:
+        nat_off(factory("lambda", region), ec2, found, repository, env, sleep, emit)
+    else:
+        emit("the NAT is already off")
+    blockers = guardduty_blockers(ec2, found.vpc_id)
+    if blockers:
+        raise ScriptError(blockers)
+
+
 def destroy(
     env: str,
     *,
@@ -251,19 +320,9 @@ def destroy(
     clock: Callable[[], datetime] | None = None,
 ) -> DestroyResult:
     """Plan or run the destroy of the dev environment."""
-    if env != DESTROYABLE_ENV:
-        raise ScriptError(f"refusing: only {DESTROYABLE_ENV} can be destroyed")
     if mode not in MODES:
         raise ScriptError(f"unknown mode '{mode}' (expected one of {', '.join(MODES)})")
-    registry = read_registry(aws_root)
-    entry = environment_entry(registry, env)
-    root = str(entry["rootStack"])
-    repository = str(registry["repository"])
-    parameters = read_json_object(aws_root / "cloudformation" / str(entry["parameters"]), "parameter file")
-    values = parameters.get("Parameters") or {}
-    names = {"env": env, "context": str(values.get("Context", "")), "descriptor": str(values.get("Descriptor", ""))}
-    if not names["context"] or not names["descriptor"]:
-        raise ScriptError("Context or Descriptor is missing in the parameter file")
+    root, repository, _, names = _settings(env, aws_root)
     if mode == "destroy":
         check_destroy_margin(env, aws_root, clock)
     emit(check_alias_contract(env, factory, region, names, masker))

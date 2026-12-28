@@ -1,11 +1,14 @@
 name: Deploy (reusable)
 
-# Deploys one whole environment through the scripts in aws/scripts: offline build, front checks, cfn_deploy.py (one
-# reviewed change set, guard, NAT step) and the smoke test. The OIDC session lasts one hour, so the credentials are
-# renewed right before the long steps (a second configure-aws-credentials step, no change to the role). Called by deploy-dev.yml and deploy-prod.yml; the GitHub
+# Deploys one whole environment through the scripts in aws/scripts, with the tool named by the variable IAC_TOOL of
+# the GitHub environment: CloudFormation (default: offline build, front checks, cfn_deploy.py with one reviewed change
+# set, guard and NAT step, smoke test) or, in dev only, Terraform (the same checks, then tf_deploy.py in three groups:
+# platform, agent and edge, each with its own session and time limit). The OIDC session lasts one hour, so the
+# credentials are renewed right before the long steps. Called by deploy-dev.yml and deploy-prod.yml; the GitHub
 # environment of the same name provides the secrets and variables and, for prod, the manual approval gate.
-# Modes: "deploy" (default), "review-only" and "evidence" (dev only): the last two create, check and delete the change
-# set and stop; they turn no NAT on, execute nothing and run no smoke test or policy rehearsal.
+# Modes: "deploy" (default), "review-only" and "evidence" (dev only). The last two apply nothing, turn no NAT on and
+# run no smoke test or policy rehearsal: CloudFormation creates, checks and deletes the change set; Terraform plans
+# and checks each unit (both modes are its review-only).
 # No id-like value is written to GITHUB_OUTPUT, the step summary or annotations: the scripts mask what they read.
 # The variables COGNITO_*, WEB_ORIGIN and PROD_* are public values (they ship in the web app or are plain records):
 # the runner prints the env: block of a step before any mask can run, so they are not claimed to be hidden. Anything
@@ -41,8 +44,9 @@ jobs:
     name: Deploy ${{ inputs.environment }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
-    # 60 minutes of work plus up to 15 minutes waiting for the NAT gateway.
-    timeout-minutes: 75
+    # Terraform: 10 minutes of checks and packages, groups of 25, 50 and 25, 10 in reserve. CloudFormation needs 75
+    # (60 of work, 15 waiting for the NAT gateway): its deploy step keeps that ceiling.
+    timeout-minutes: 120
     # The only job with the OIDC token; the caller grants the same permission to this job only.
     permissions:
       id-token: write # Required for requesting the JWT for AWS OIDC
@@ -52,15 +56,21 @@ jobs:
       group: iac-${{ inputs.environment }}
       cancel-in-progress: false
     env:
-      IAC_TOOL: ${{ vars.IAC_TOOL || 'cloudformation' }}
+      # One of three words, so the log never shows what the variable holds.
+      IAC_TOOL: ${{ (vars.IAC_TOOL == '' || vars.IAC_TOOL == 'cloudformation') && 'cloudformation' || (vars.IAC_TOOL == 'terraform' && 'terraform' || 'unsupported') }}
     steps:
       # First step, before checkout and before any context is read: nothing is printed except this message.
       - name: Reject an unsupported IaC selector
+        env:
+          TARGET: ${{ inputs.environment }}
         run: |
-          if [ "$IAC_TOOL" != "cloudformation" ]; then
-            echo "::error::Unsupported value for the IAC_TOOL variable. Unset it to use the default."
-            exit 1
-          fi
+          case "$IAC_TOOL:$TARGET" in
+            cloudformation:* | terraform:dev) ;;
+            *)
+              echo "::error::Unsupported value for the IAC_TOOL variable in this environment. Unset it to use the default."
+              exit 1
+              ;;
+          esac
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -99,6 +109,8 @@ jobs:
       # `sam build` and `sam package` inside cfn_deploy.py do run with the credentials.
       - name: Setup tools
         uses: ./.github/actions/setup-iac
+        with:
+          terraform: ${{ env.IAC_TOOL == 'terraform' }}
 
       # Runtime pins only (boto3 and PyYAML with their dependencies); test and lint tools are not installed here.
       - name: Install script dependencies
@@ -109,6 +121,7 @@ jobs:
 
       # SAM CLI pins its own boto3, so it lives in a separate venv and only the sam executable is put on PATH.
       - name: Setup SAM CLI
+        if: ${{ env.IAC_TOOL == 'cloudformation' }}
         run: |
           python -m venv "$RUNNER_TEMP/sam-venv"
           "$RUNNER_TEMP/sam-venv/bin/python" -m pip install --disable-pip-version-check \
@@ -123,9 +136,15 @@ jobs:
           TARGET: ${{ inputs.environment }}
         run: python aws/scripts/cfn_build.py --env "$TARGET"
 
+      # Offline too: the same built folders, zipped so the same content gives the same file.
+      - name: Zip the packages
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        run: python aws/scripts/tf_package.py build
+
       # Branch, configuration (names only), OIDC (one hour), account check and the read-only front checks.
       # The Cognito values and the prod gate variables reach front_checks.py through env: only.
       - name: Front checks
+        if: ${{ env.IAC_TOOL == 'cloudformation' }}
         uses: ./.github/actions/front-checks
         env:
           COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
@@ -140,8 +159,72 @@ jobs:
           role-session-name: gha-${{ inputs.environment }}-${{ github.run_id }}
           support-email-set: ${{ secrets.SUPPORT_EMAIL != '' }}
 
+      # Terraform (dev only): names of what is missing, one session, then the read-only front checks.
+      - name: Validate environment configuration
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        env:
+          AWS_REGION_VALUE: ${{ vars.AWS_REGION }}
+          SUPPORT_EMAIL_SET: ${{ secrets.SUPPORT_EMAIL != '' }}
+        run: |
+          [ "$AWS_REGION_VALUE" = "us-east-2" ] || { echo "::error::Variable 'AWS_REGION' in the dev GitHub environment must be us-east-2"; exit 1; }
+          [ "$SUPPORT_EMAIL_SET" = "true" ] || { echo "::error::Secret 'SUPPORT_EMAIL' is not set in the dev GitHub environment"; exit 1; }
+
+      - name: Configure AWS credentials (checks)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          role-session-name: gha-dev-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Front checks (Terraform)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        env:
+          TARGET: ${{ inputs.environment }}
+          TF_MODE: ${{ inputs.mode == 'deploy' && 'deploy' || 'review-only' }}
+          COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
+          ROLE_ARN: ${{ secrets.ROLE_ARN }}
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+        run: python aws/scripts/front_checks.py --env "$TARGET" --tool terraform --mode "$TF_MODE" --require-secrets --bucket
+
+      # Both tools, dev only, before any write: only one of them may own dev.
+      - name: Check which tool owns the environment
+        if: ${{ inputs.environment == 'dev' }}
+        env:
+          TF_MODE: ${{ inputs.mode == 'deploy' && 'deploy' || 'review-only' }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: python aws/scripts/tf_coexistence.py check --env dev --tool "$IAC_TOOL" --mode "$TF_MODE"
+
+      - name: Check the state bucket
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: python aws/scripts/tf_state_checks.py check-state-bucket --env dev
+
+      # The bucket name is masked as soon as it is read; the next steps get it as TG_STATE_BUCKET.
+      - name: Read the state bucket name
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        run: |
+          bucket="$(aws ssm get-parameter --name /addons/org/tfstate/bucket-name --query Parameter.Value --output text)"
+          if [ -z "$bucket" ] || [ "$bucket" = "None" ]; then
+            echo "::error::The state bucket name is not published"
+            exit 1
+          fi
+          echo "::add-mask::$bucket"
+          echo "TG_STATE_BUCKET=$bucket" >> "$GITHUB_ENV"
+
+      # Every mode uploads: a plan reads the stored objects, as a change set does.
+      - name: Upload the packages
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: python aws/scripts/tf_package.py upload --env dev
+
       # The session of the front checks lasts one hour: renew it so this step starts with a full hour.
       - name: Renew AWS credentials (deploy)
+        if: ${{ env.IAC_TOOL == 'cloudformation' }}
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.ROLE_ARN }}
@@ -152,6 +235,8 @@ jobs:
       # One change set with its guard and, in deploy mode, the execution, the prod stack policies and the NAT step.
       # Modes review-only and evidence stop after the guard. The support address reaches the script through env: only.
       - name: Deploy
+        if: ${{ env.IAC_TOOL == 'cloudformation' }}
+        timeout-minutes: 75
         env:
           TARGET: ${{ inputs.environment }}
           MODE: ${{ inputs.mode }}
@@ -165,6 +250,60 @@ jobs:
           if [ "$MODE" != "deploy" ]; then FLAGS+=(--review-only); fi
           python aws/scripts/cfn_deploy.py deploy --env "$TARGET" "${FLAGS[@]}"
 
+      # One session and one time limit per group (tf_deploy.py stops Terraform 5 minutes before it). `exec` hands the
+      # cancel signal of the runner to the script.
+      - name: Renew AWS credentials (platform)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          role-session-name: gha-platform-dev-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Deploy the platform group
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        timeout-minutes: 25
+        env: &terraform_env
+          TF_MODE: ${{ inputs.mode == 'deploy' && 'deploy' || 'review-only' }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          WEB_ORIGIN: ${{ vars.WEB_ORIGIN }}
+          COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          COGNITO_APP_CLIENT_ID: ${{ vars.COGNITO_APP_CLIENT_ID }}
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+          SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
+        run: exec python aws/scripts/tf_deploy.py deploy --env dev --mode "$TF_MODE" --group platform
+
+      - name: Renew AWS credentials (agent)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          role-session-name: gha-agent-dev-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Deploy the agent group
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        timeout-minutes: 50
+        env: *terraform_env
+        run: exec python aws/scripts/tf_deploy.py deploy --env dev --mode "$TF_MODE" --group agent
+
+      - name: Renew AWS credentials (edge)
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          role-session-name: gha-edge-dev-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Deploy the edge group
+        if: ${{ env.IAC_TOOL == 'terraform' }}
+        timeout-minutes: 25
+        env: *terraform_env
+        run: exec python aws/scripts/tf_deploy.py deploy --env dev --mode "$TF_MODE" --group edge
+
       # The deploy step can take over an hour: renew the session before the smoke test and the rehearsal.
       - name: Renew AWS credentials (after the deploy)
         if: ${{ inputs.mode == 'deploy' }}
@@ -175,9 +314,10 @@ jobs:
           role-duration-seconds: 3600
           aws-region: ${{ vars.AWS_REGION }}
 
-      # The script reads the stack outputs itself; nothing is handed over through GITHUB_OUTPUT.
+      # The script reads the outputs itself; nothing is handed over through GITHUB_OUTPUT. With Terraform it runs
+      # once the API unit is part of the commit.
       - name: Smoke test
-        if: ${{ inputs.mode == 'deploy' }}
+        if: ${{ inputs.mode == 'deploy' && (env.IAC_TOOL == 'cloudformation' || hashFiles('aws/terraform/environments/dev/us-east-2/edge/api/terragrunt.hcl') != '') }}
         env:
           TARGET: ${{ inputs.environment }}
           AWS_REGION: ${{ vars.AWS_REGION }}
@@ -187,7 +327,7 @@ jobs:
       # Dev rehearsal of the prod nested stack policies (sets them, reads them back, restores allow-all).
       # A pass is the evidence the owner records in PROD_NESTED_POLICY_REHEARSAL; this workflow never writes that variable.
       - name: Rehearse nested stack policies
-        if: ${{ inputs.environment == 'dev' && inputs.mode == 'deploy' }}
+        if: ${{ inputs.environment == 'dev' && inputs.mode == 'deploy' && env.IAC_TOOL == 'cloudformation' }}
         env:
           AWS_REGION: ${{ vars.AWS_REGION }}
         run: python aws/scripts/cfn_deploy.py check-nested-policy --env dev

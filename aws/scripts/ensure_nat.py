@@ -3,7 +3,8 @@
 
 Called by cfn_deploy after the change set runs (and runnable alone) to guarantee outbound connectivity for
 VPC-bound resources during deployment and the post-deploy smoke test, without altering the scheduled
-EventBridge rules. `check_nat_margin` refuses a dev start within 90 minutes before the nightly off time.
+EventBridge rules. `check_nat_margin` refuses a dev start too close to the nightly off time (90 minutes with
+CloudFormation, 120 with Terraform); `check_destroy_margin` does the same before the morning on time (150 and 270).
 """
 
 from __future__ import annotations
@@ -34,8 +35,10 @@ from iac_common import (
     redact,
 )
 
-NAT_MARGIN_MINUTES = 90  # no dev start within 90 minutes before the nightly off time
-DESTROY_MARGIN_MINUTES = 150  # NAT off wait (15) + root stack deletion (up to 120) + leftover check
+# Minutes before the schedule in which a dev run is refused, per tool.
+NAT_MARGIN_MINUTES = {"cloudformation": 90, "terraform": 120}
+# CloudFormation: NAT off wait (15) + root stack deletion (up to 120) + leftover check. Terraform: its job limit.
+DESTROY_MARGIN_MINUTES = {"cloudformation": 150, "terraform": 270}
 _CRON_TIME = re.compile(r"^cron\(\s*(\d{1,2})\s+(\d{1,2})\s")
 
 
@@ -64,30 +67,42 @@ def _check_window(
         raise ScriptError(f"{what} at {scheduled:%H:%M} ({parameters['NatTimeZone']}): {advice}")
 
 
-def check_nat_margin(env: str, aws_root: Path = AWS_ROOT, clock: Callable[[], datetime] | None = None) -> None:
-    """Dev only: refuse to start within 90 minutes before the nightly NAT off time of the parameter file."""
+def check_nat_margin(
+    env: str,
+    aws_root: Path = AWS_ROOT,
+    clock: Callable[[], datetime] | None = None,
+    tool: str = "cloudformation",
+) -> None:
+    """Dev only: refuse to start too close before the nightly NAT off time of the parameter file."""
+    minutes = NAT_MARGIN_MINUTES[tool]
     _check_window(
         env,
         "NatOffSchedule",
-        NAT_MARGIN_MINUTES,
+        minutes,
         aws_root,
         clock,
         "the NAT is switched off",
-        f"start more than {NAT_MARGIN_MINUTES} minutes before, or after the off time",
+        f"start more than {minutes} minutes before, or after the off time",
     )
 
 
-def check_destroy_margin(env: str, aws_root: Path = AWS_ROOT, clock: Callable[[], datetime] | None = None) -> None:
+def check_destroy_margin(
+    env: str,
+    aws_root: Path = AWS_ROOT,
+    clock: Callable[[], datetime] | None = None,
+    tool: str = "cloudformation",
+) -> None:
     """Dev only: refuse a destroy that could still be running when the morning NAT-on schedule fires."""
+    minutes = DESTROY_MARGIN_MINUTES[tool]
     _check_window(
         env,
         "NatOnSchedule",
-        DESTROY_MARGIN_MINUTES,
+        minutes,
         aws_root,
         clock,
         "the NAT scheduler turns the NAT on",
-        f"a destroy needs up to {DESTROY_MARGIN_MINUTES} minutes and the scheduler would create a NAT outside the "
-        "stack: start it after that time",
+        f"a destroy needs up to {minutes} minutes and the scheduler would create a NAT in the middle of it: "
+        "start it after that time",
     )
 
 

@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 import yaml
 
+import tf_deploy
+
 REPO = Path(__file__).resolve().parents[3]
 WORKFLOWS = REPO / ".github" / "workflows"
 ACTIONS = REPO / ".github" / "actions"
@@ -29,7 +31,7 @@ SECURITY_SCAN_SHA256: str | None = "eca30e6cb9ce954307f733efe581511674e335d3f051
 PINNED_ACTION = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 LOCAL_USE = re.compile(r"^\./\.github/(actions|workflows)/[\w.-]+(/action)?(\.yml)?$")
 GATE = "vars.RUN_CI_ON_GITHUB != 'false' || github.event_name == 'workflow_dispatch'"
-FORBIDDEN_WORDS = re.compile(r"terraform|terragrunt|milestone|\bspec\b|\bM\d\b", re.IGNORECASE)
+FORBIDDEN_WORDS = re.compile(r"milestone|\bspec\b|\bM\d\b", re.IGNORECASE)
 CALL = re.compile(r"^bash scripts/ci_local\.sh (?P<job>[a-z]+)$")
 
 
@@ -280,6 +282,10 @@ class TestOneScript:
         assert pins["PYTHON_VERSION"] == "3.14"
         assert re.fullmatch(r"[0-9a-f]{64}", pins["ACTIONLINT_SHA256"])
         assert re.fullmatch(r"\d+\.\d+\.\d+", pins["ACTIONLINT_VERSION"])
+        assert (pins["TERRAFORM_VERSION"], pins["TERRAGRUNT_VERSION"]) == ("1.16.2", "1.1.5")
+        for name in ("TERRAFORM_SHA256", "TERRAGRUNT_SHA256"):
+            assert re.fullmatch(r"[0-9a-f]{64}", pins[name]), name
+        assert script_text().count("sha256sum -c") == 2  # both downloads are verified before use
 
     def test_the_script_reads_the_pin_file_without_executing_it(self) -> None:
         body = script_text()
@@ -291,7 +297,7 @@ class TestOneScript:
         assert '--require-hashes -r "$ROOT/aws/scripts/locks/requirements-cfn.txt"' in body
         assert 'rm -rf "$dir"' in body
         assert '"$python" -m venv "$dir"' in body
-        for job in ("python", "cloudformation", "scripts", "docs"):
+        for job in ("python", "cloudformation", "scripts", "docs", "terraform"):
             assert re.search(rf"^job_{job}\(\) \{{\n  env_", body, re.MULTILINE), job
 
     def test_an_unknown_job_is_refused_before_anything_runs(self) -> None:
@@ -454,7 +460,8 @@ class TestDeployWorkflows:
             assert "inputs.mode == 'deploy'" in step_named(name)["if"]
 
     def test_the_job_times_out_after_the_work_and_the_nat_wait(self) -> None:
-        assert load(DEPLOY)["jobs"]["deploy"]["timeout-minutes"] >= 75
+        assert load(DEPLOY)["jobs"]["deploy"]["timeout-minutes"] == 120
+        assert step_named("Deploy")["timeout-minutes"] == 75  # the ceiling of the CloudFormation path
 
     def test_one_concurrency_group_per_environment_shared_with_the_destroy(self) -> None:
         group = load(DEPLOY)["jobs"]["deploy"]["concurrency"]
@@ -503,3 +510,118 @@ class TestDeployWorkflows:
             found.update(re.findall(r"configure-aws-credentials@\S+ # \S+", path.read_text(encoding="utf-8")))
         assert len(found) == 1
         assert next(iter(found)).endswith("# v6.3.2")
+
+
+TF = "env.IAC_TOOL == 'terraform'"
+CFN = "env.IAC_TOOL == 'cloudformation'"
+SELECTOR = "Reject an unsupported IaC selector"
+MAPPED_TOOL = (
+    "${{ (vars.IAC_TOOL == '' || vars.IAC_TOOL == 'cloudformation') && 'cloudformation'"
+    " || (vars.IAC_TOOL == 'terraform' && 'terraform' || 'unsupported') }}"
+)
+
+
+def job_of(name: str) -> dict[str, Any]:
+    [job] = load(name)["jobs"].values()
+    return dict(job)
+
+
+def run_selector(name: str, tool: str, target: str) -> subprocess.CompletedProcess[str]:
+    script = next(s for s in job_of(name)["steps"] if s.get("name") == SELECTOR)["run"]
+    return subprocess.run(  # noqa: S603 - the step of this repository, no outside input
+        ["bash", "-e", "-c", script],  # noqa: S607
+        env={"PATH": "/usr/bin:/bin", "IAC_TOOL": tool, "TARGET": target},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+class TestToolSelection:
+    @pytest.mark.parametrize("name", [DEPLOY, "destroy-dev.yml"])
+    def test_the_log_only_ever_holds_one_of_three_words(self, name: str) -> None:
+        assert job_of(name)["env"]["IAC_TOOL"] == MAPPED_TOOL
+
+    @pytest.mark.parametrize(
+        ("name", "tool", "target", "passes"),
+        [
+            (DEPLOY, "cloudformation", "dev", True),
+            (DEPLOY, "cloudformation", "prod", True),
+            (DEPLOY, "terraform", "dev", True),
+            (DEPLOY, "terraform", "prod", False),
+            (DEPLOY, "unsupported", "dev", False),
+            ("destroy-dev.yml", "terraform", "dev", True),
+            ("destroy-dev.yml", "unsupported", "dev", False),
+        ],
+    )
+    def test_the_selector_accepts_terraform_in_dev_only_and_stays_silent(
+        self, name: str, tool: str, target: str, passes: bool
+    ) -> None:
+        result = run_selector(name, tool, target)
+        assert (result.returncode == 0) == passes
+        if passes:
+            assert result.stdout == ""
+        else:
+            assert tool not in result.stdout.replace("IAC_TOOL", "")
+
+    @pytest.mark.parametrize("name", [DEPLOY, "destroy-dev.yml"])
+    def test_each_tool_runs_only_its_own_steps(self, name: str) -> None:
+        for step in job_of(name)["steps"]:
+            run = step.get("run", "")
+            if "tf_deploy.py" in run or "tf_package.py upload" in run:
+                assert TF in step["if"], step["name"]
+            if re.search(r"cfn_(deploy|destroy)\.py", run) or step.get("uses") == "./.github/actions/front-checks":
+                assert CFN in step["if"], step.get("name")
+
+    @pytest.mark.parametrize("name", [DEPLOY, "destroy-dev.yml"])
+    def test_ownership_is_checked_with_either_tool_before_any_write(self, name: str) -> None:
+        steps = job_of(name)["steps"]
+        runs = [s.get("run", "") for s in steps]
+        owner = next(i for i, run in enumerate(runs) if "tf_coexistence.py check" in run)
+        writes = [
+            i for i, run in enumerate(runs) if re.search(r"(tf|cfn)_(deploy|destroy)\.py|package\.py upload", run)
+        ]
+        assert owner < min(writes)
+        assert "IAC_TOOL" not in str(steps[owner].get("if", ""))
+
+    def test_the_nested_rehearsal_is_for_cloudformation_only(self) -> None:
+        assert CFN in step_named("Rehearse nested stack policies")["if"]
+
+    @pytest.mark.parametrize("path", all_workflows(), ids=lambda p: p.name)
+    def test_no_plan_file_is_uploaded(self, path: Path) -> None:
+        text = path.read_text(encoding="utf-8")
+        assert "tfplan" not in text
+        if path.name in (DEPLOY, "destroy-dev.yml", "aws-ci.yml"):
+            assert "upload-artifact" not in text
+
+
+def group_steps(name: str) -> list[tuple[dict[str, Any], dict[str, Any], str]]:
+    """(session step, group step, group) of every Terraform group step."""
+    steps = job_of(name)["steps"]
+    found = []
+    for i, step in enumerate(steps):
+        match = re.search(r"tf_deploy\.py \w+ .*--group (\w+)", step.get("run", ""))
+        if match:
+            found.append((steps[i - 1], step, match.group(1)))
+    return found
+
+
+class TestTerraformGroups:
+    def test_deploy_groups_run_in_order_with_their_limit_and_a_new_session(self) -> None:
+        found = group_steps(DEPLOY)
+        assert [group for _, _, group in found] == list(tf_deploy.DEPLOY_GROUPS)
+        for session, step, group in found:
+            assert "configure-aws-credentials@" in session["uses"], group
+            assert step["timeout-minutes"] == tf_deploy.DEPLOY_GROUPS[group][0], group
+            assert "continue-on-error" not in step
+
+    @pytest.mark.parametrize("name", [DEPLOY, "destroy-dev.yml"])
+    def test_every_variable_the_script_requires_reaches_the_groups(self, name: str) -> None:
+        runs = [s.get("run", "") for s in job_of(name)["steps"]]
+        first = next(i for i, run in enumerate(runs) if "tf_deploy.py" in run)
+        exported = "".join(runs[:first])
+        for _, step, group in group_steps(name):
+            assert step["run"].startswith("exec python "), group  # the cancel signal reaches the script
+            missing = {v for v in tf_deploy.REQUIRED_VARIABLES if v not in step["env"] and f"{v}=" not in exported}
+            assert missing == set(), group
