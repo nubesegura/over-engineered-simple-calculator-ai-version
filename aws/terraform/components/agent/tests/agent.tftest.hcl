@@ -177,7 +177,7 @@ run "harness_and_endpoint_match_the_reference" {
   assert {
     condition = (
       aws_bedrockagentcore_harness.this.harness_name == "agch_useast2_oecalc_ai_dev" &&
-      one(aws_bedrockagentcore_harness.this.system_prompt).text == "This agent supports a calculator service." &&
+      one(aws_bedrockagentcore_harness.this.system_prompt).text == "This agent supports the calculator service." &&
       aws_bedrockagentcore_harness.this.model[0].bedrock_model_config[0].model_id == "us.amazon.nova-2-lite-v1:0" &&
       aws_bedrockagentcore_harness.this.model[0].bedrock_model_config[0].api_format == "converse_stream" &&
       aws_bedrockagentcore_harness.this.model[0].bedrock_model_config[0].temperature == 0 &&
@@ -260,6 +260,15 @@ run "harness_and_endpoint_match_the_reference" {
       jsonencode(flatten([for f in fileset(".", "*.tf") : regexall("(?m)^(?:resource|data) \"(awscc_[a-z_]+)\"", file(f))])) == jsonencode(["awscc_bedrockagentcore_harness_endpoint"])
     )
     error_message = "Explicit dependencies, or awscc used beyond the endpoint"
+  }
+
+  # A creation from zero fails without the wait between the gateway role policy and the gateway.
+  assert {
+    condition = terraform_data.gateway_iam_wait.id != "" && (
+      can(regex("command += \"sleep 60\"[^}]*\\}\\s*depends_on = \\[aws_iam_role_policy\\.gateway\\]", regex("(?ms)^resource \"terraform_data\" \"gateway_iam_wait\" \\{(.*?)^\\}", file("main.tf"))[0])) &&
+      can(regex("depends_on = \\[terraform_data\\.gateway_iam_wait\\]", regex("(?ms)^resource \"aws_bedrockagentcore_gateway\" \"this\" \\{(.*?)^\\}", file("main.tf"))[0]))
+    )
+    error_message = "The IAM wait must stay between the gateway role policy and the gateway"
   }
 }
 
