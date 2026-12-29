@@ -43,7 +43,9 @@ d.container(
     160,
     2580,
     1550,
-    "Region us-east-2 - root stack stk-useast2-oecalc-ai-" + E,
+    "Region us-east-2 - CloudFormation root stack stk-useast2-oecalc-ai-"
+    + E
+    + " (dev alternative: Terraform, no stack)",
     "region",
 )
 d.container(
@@ -70,7 +72,16 @@ d.container(
     "subnet",
     align="right",
 )
-d.container("priv", 630, 780, 1220, 400, "private subnets A, B (two AZ)", "subnet", align="right")
+d.container(
+    "priv",
+    630,
+    780,
+    1220,
+    400,
+    "private subnets A, B (two AZ): /26, or /27 in dev with Terraform",
+    "subnet",
+    align="right",
+)
 d.container(
     "pubep",
     2070,
@@ -111,7 +122,7 @@ d.container(
     260,
     200,
     "Account baseline and add-ons<br>(other repositories)<br>deploy role, boundary,"
-    "<br>artifacts bucket, web ACL",
+    "<br>artifacts bucket, state bucket,<br>web ACL",
     "external",
     title="middle",
     align="center",
@@ -138,6 +149,23 @@ d.box(
     "Support mailbox<br>(address from a secret)",
     fill="#f1f5f9",
     stroke="#334155",
+    valign="middle",
+    align="center",
+    bold=False,
+    fs=13,
+)
+d.box(
+    "tfalt",
+    40,
+    500,
+    260,
+    290,
+    "Dev alternative<br>(IAC_TOOL = terraform)<br><br>Terraform with Terragrunt,<br>six units:<br>"
+    "platform: security,<br>network, data<br>services: scheduler,<br>agent<br>edge: api<br><br>"
+    "State: account state bucket",
+    fill="#fff7ed",
+    stroke="#ea580c",
+    dashed=True,
     valign="middle",
     align="center",
     bold=False,
@@ -272,7 +300,7 @@ d.icon(
     R_BAND,
     "cloudformation",
     "mgmt",
-    "CloudFormation root<br>+ 5 nested stacks",
+    "CloudFormation, 5 nested<br>stacks (dev default)",
     lab="right",
 )
 d.icon(
@@ -438,12 +466,18 @@ bottom = d.legend(
         (
             20,
             "GitHub Actions assumes the deploy role through OIDC and deploys the root stack with "
-            "guarded change sets.",
+            "guarded change sets. In dev with IAC_TOOL = terraform it applies the six units "
+            "instead, each from a saved plan that a guard has checked.",
         ),
     ],
     notes=[
-        "Drawn from the CloudFormation templates; not yet checked against a deployment. Names are "
-        "patterns with &lt;env&gt;; '...' stands for useast2-oecalc.",
+        "Drawn from the CloudFormation templates and the Terraform configuration; dev has been "
+        "deployed with each tool. Names are patterns with &lt;env&gt;; '...' stands for "
+        "useast2-oecalc.",
+        "Dev with Terraform: the same application resources in six units (platform: security, "
+        "network, data; services: scheduler, agent; edge: api), no nested stacks, state in the "
+        "state bucket of the account; the network unit empties the default security group. "
+        "prod uses CloudFormation only.",
         "Trust boundaries (threat model): TB1 internet to API, TB2 API to function, TB3 "
         "function to harness, TB4 harness to model, ECR and logs, TB5 function to gateway and "
         "tool, TB6 model output to the function, TB7 GitHub to AWS, TB8 SSM contract with other "

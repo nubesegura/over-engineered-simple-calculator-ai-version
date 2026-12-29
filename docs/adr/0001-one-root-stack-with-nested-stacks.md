@@ -3,6 +3,7 @@
 ## Status
 
 Accepted. Replaces an earlier layout of five separately deployed stacks with its own budget resource.
+Amended for `dev` by [0009](0009-two-iac-tools-for-dev.md), which also allows Terraform and Terragrunt there.
 
 ## Context
 

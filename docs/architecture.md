@@ -1,6 +1,8 @@
 # Architecture
 
-One root CloudFormation stack per environment, with five nested stacks, serves the natural-language calculator API.
+One root CloudFormation stack per environment, with five nested stacks, serves the natural-language calculator API. In
+`dev` the same application can instead be deployed with Terraform and Terragrunt
+([correspondence](#terraform-version-of-dev)).
 The diagrams [architect_components.png](architect_components.png) and [architect_layers.png](architect_layers.png) show
 the AWS components and the code layers. Behaviour is described in [technical.md](technical.md), procedures in
 [runbook.md](runbook.md) and decisions in [adr/README.md](adr/README.md).
@@ -28,10 +30,10 @@ Templates: `aws/cloudformation/templates/` (environment-agnostic, no `Fn::ForEac
 | Nested stack | Resource (logical id) | CloudFormation type | Name (pattern) | Purpose | dev vs prod |
 |---|---|---|---|---|---|
 | `SecurityStack` | `KeyDev` and `KeyAliasDev`, or `KeyProd` and `KeyAliasProd` | `AWS::KMS::Key`, `AWS::KMS::Alias` | `alias/kms-useast2-oecalc-ai-<env>` | Customer managed key for log groups, topic, DLQ, guardrail, gateway and quota table; annual rotation | one pair per environment: deletion window 7 d and deleted with the stack in dev, 30 d and retained in prod |
-| `SecurityStack` | `AlertsTopic`, `AlertsTopicPolicy`, `AlertsEmailSubscription` | `AWS::SNS::Topic`, `AWS::SNS::TopicPolicy`, `AWS::SNS::Subscription` | `sns-useast2-oecalc-ai-alerts-<env>` | Alarm notifications by e-mail (address from a deploy-time secret, `NoEcho`); TLS required; only the CloudWatch alarms of this application publish | dev, prod; the subscription needs an address |
+| `SecurityStack` | `AlertsTopic`, `AlertsTopicPolicy`, `AlertsEmailSubscription` | `AWS::SNS::Topic`, `AWS::SNS::TopicPolicy`, `AWS::SNS::Subscription` | `sns-useast2-oecalc-ai-alerts-<env>` | Alarm notifications by e-mail (address from a deploy-time secret, `NoEcho`); TLS required; CloudWatch alarms publish, and the key policy limits the use of the topic key to the alarms of this application | dev, prod; the subscription needs an address |
 | `SecurityStack` | `DeadLetterQueue`, `DeadLetterQueuePolicy` | `AWS::SQS::Queue`, `AWS::SQS::QueuePolicy` | `sqs-useast2-oecalc-ai-dlq-<env>` | Failed NAT schedule deliveries and failed asynchronous NAT function runs | dev, prod |
 | `NetworkStack` | `Vpc` | `AWS::EC2::VPC` | `vpc-useast2-oecalc-ai-<env>` | `10.22.0.0/24` dev, `10.23.0.0/24` prod; DNS support and hostnames on | dev, prod |
-| `NetworkStack` | `PublicSubnetA`, `PublicSubnetB`, `PrivateSubnetA`, `PrivateSubnetB` | `AWS::EC2::Subnet` | `snet-useast2-oecalc-ai-{public,private}-{a,b}-<env>` | Public: NAT gateway only (`/27`); private: Lambdas and harness ENIs (`/26`); no public IP on launch | dev, prod |
+| `NetworkStack` | `PublicSubnetA`, `PublicSubnetB`, `PrivateSubnetA`, `PrivateSubnetB` | `AWS::EC2::Subnet` | `snet-useast2-oecalc-ai-{public,private}-{a,b}-<env>` | Public: NAT gateway only (`/27`); private: Lambdas and harness ENIs (`/26`, or `/27` in dev with Terraform); no public IP on launch | dev, prod |
 | `NetworkStack` | `InternetGateway`, `InternetGatewayAttachment` | `AWS::EC2::InternetGateway`, `AWS::EC2::VPCGatewayAttachment` | `igw-useast2-oecalc-ai-<env>` | Internet access of the public subnets | dev, prod |
 | `NetworkStack` | `PublicRouteTable`, `PrivateRouteTable`, `PublicInternetRoute`, `PublicSubnetARouteTableAssociation`, `PublicSubnetBRouteTableAssociation`, `PrivateSubnetARouteTableAssociation`, `PrivateSubnetBRouteTableAssociation` | `AWS::EC2::RouteTable`, `AWS::EC2::Route`, `AWS::EC2::SubnetRouteTableAssociation` | `rtb-useast2-oecalc-ai-{public,private}-<env>` | Routing; the private default route is added and removed by the NAT function | dev, prod |
 | `NetworkStack` | `NatEip` | `AWS::EC2::EIP` | `eip-useast2-oecalc-ai-nat-<env>` | Kept address of the scheduled NAT gateway | dev, prod |
@@ -68,6 +70,39 @@ Templates: `aws/cloudformation/templates/` (environment-agnostic, no `Fn::ForEac
 | api | 20 | 20, or 21 with the web ACL association |
 
 Each environment has 10 alarms: 7 in the api stack, 2 in the scheduler stack and 1 in the agent stack.
+
+### Terraform version of dev
+
+The inventory above is what the CloudFormation templates declare, and it keeps the same names with Terraform. In dev,
+with the generated resources and without the nested stack entries, 83 CloudFormation resources correspond to 96 managed
+Terraform resources:
+
+| Nested stack | Terraform unit | CloudFormation | Terraform |
+|---|---|---|---|
+| `SecurityStack` | `platform/security` | 7 | 7 |
+| `NetworkStack` | `platform/network` | 29 | 34 |
+| `SchedulerStack` | `services/scheduler` | 9 | 11 |
+| `AgentStack` | `services/agent` | 15 | 19 |
+| `ApiStack` | `platform/data` and `edge/api` | 23 | 25 |
+| Total | | 83 | 96 |
+
+| Difference in count | Resources |
+|---|---|
+| The internet gateway attachment is an argument of the gateway | -1 |
+| Security group rules written inside four groups are separate resources | +4 |
+| Inline policies of six roles are separate resources | +6 |
+| The S3 endpoint policy and the API stage method settings are separate resources | +2 |
+| The default security group, emptied by a deployment step in CloudFormation, is managed | +1 |
+| A wait for IAM propagation before the gateway is created (no AWS resource) | +1 |
+
+Accepted differences are small: smaller private subnets, the text of some descriptions and statement ids, how some
+resource policies are written, tags on a few more or fewer resources, the harness default system prompt and the fact
+that earlier guardrail versions are kept. Terraform covers dev only: it has no retained key, flow logs or web ACL
+association, which prod needs.
+
+One permission is wider with Terraform: the alerts topic policy accepts publications from any CloudWatch alarm of the
+account, where the CloudFormation topic policy names the alarms of this application. In both tools the key policy limits
+the use of the topic key to the alarms of this application.
 
 ### Values between nested stacks
 
@@ -115,6 +150,7 @@ The NAT gateway itself is created and deleted by the NAT function at run time.
 |---|---|---|
 | Lifetime | Verification window, then destroyed | Long-lived |
 | VPC range | `10.22.0.0/24` | `10.23.0.0/24` |
+| Deployment tool | CloudFormation or Terraform | CloudFormation |
 | Interface endpoint zones | 1 | 1 |
 | NAT gateway | Off 22:00 to 08:00 | Always on |
 | Flow logs, X-Ray | Off | On |

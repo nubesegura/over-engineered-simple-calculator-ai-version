@@ -12,7 +12,8 @@ Both flows pass the same Bedrock guardrail on the input and on the answer.
 
 ## Status
 
-Built and tested offline. Nothing is deployed yet, neither `dev` nor `prod`.
+`dev` has been deployed and tested with both infrastructure tools, CloudFormation and Terraform with Terragrunt. `prod` has
+not been deployed.
 
 ## What is here
 
@@ -29,6 +30,7 @@ Built and tested offline. Nothing is deployed yet, neither `dev` nor `prod`.
 | `aws/src/calculator_core/` | Calculation domain, one source copied into the Lambda packages at build time |
 | `aws/src/services/` | Lambda functions: `nl-api`, `calc-tool`, `nat-scheduler` |
 | `aws/cloudformation/` | Root template, nested templates, stack registry and parameter files per environment |
+| `aws/terraform/` | Terraform components, Terragrunt units for `dev`, plan guard lists and block pins |
 | `aws/scripts/` | Build, package, deploy, destroy, change set guard and smoke test scripts, with their tests |
 | `aws/evaluation/` | Evaluation data set and runner |
 | `.github/workflows/` | CI, custom rules scan, security scan, deploy and destroy workflows |
@@ -47,10 +49,17 @@ Built and tested offline. Nothing is deployed yet, neither `dev` nor `prod`.
 
 ## Deployment
 
-Each environment is one CloudFormation root stack with nested stacks (security, network, scheduler, agent, api), using SAM
-for the functions. GitHub workflows deploy it with OIDC credentials: `dev` from `develop`, `prod` from `main`. A push deploys
-only when the repository variable `DEPLOY_ON_PUSH` is `true`; otherwise a deployment is started by hand. `dev` has a destroy
-workflow; `prod` does not.
+Two tools describe the same application. The variable `IAC_TOOL` of the `dev` GitHub environment selects one of them, and
+only one owns `dev` at a time.
+
+| Tool | Environments | What it deploys |
+|---|---|---|
+| CloudFormation with SAM (default) | `dev`, `prod` | One root stack with nested stacks (security, network, scheduler, agent, api) |
+| Terraform with Terragrunt (`IAC_TOOL` = `terraform`) | `dev` | Six units with their own state |
+
+GitHub workflows deploy with OIDC credentials: `dev` from `develop`, `prod` from `main`. A push deploys only when the
+repository variable `DEPLOY_ON_PUSH` is `true`; otherwise a deployment is started by hand. `dev` has a destroy workflow;
+`prod` does not. Steps: [runbook](docs/runbook.md).
 
 The values each run needs are GitHub environment secrets and variables; [`.env.example`](.env.example) lists the names used
 for local runs.
@@ -62,7 +71,7 @@ bash scripts/ci_local.sh            # every job
 bash scripts/ci_local.sh python     # one or more jobs
 ```
 
-Jobs: `governance`, `actionlint`, `docs`, `python`, `cloudformation`, `scripts`, `azure`. CI calls the same script, so both
+Jobs: `governance`, `actionlint`, `docs`, `python`, `cloudformation`, `terraform`, `scripts`, `azure`. CI calls the same script, so both
 run the same commands. It needs Python 3.14, `git`, `curl` and `jq`, downloads its pinned tools and uses no AWS credentials.
 The scan with the organization's Checkov rules runs in its own workflow.
 

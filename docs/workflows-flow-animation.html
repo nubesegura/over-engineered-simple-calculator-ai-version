@@ -70,9 +70,18 @@ details{background:var(--panel);border:1px solid var(--line);margin-bottom:8px;p
 const DATA = {
  "title": "AI version: GitHub Actions pipelines",
  "subtitle": "What the workflow files and their scripts define. Every scenario is read from the code; no run is recorded here.",
- "asOf": "2026-12-22",
+ "asOf": "2026-12-29",
  "source": ".github/workflows, .github/actions, scripts and aws/scripts (working tree, develop)",
  "files": {
+  "security-scan.yml": {
+   "role": "Dependency, secret and configuration checks of the repository.",
+   "triggers": [
+    "push and pull request to develop or main",
+    "weekly schedule",
+    "manual"
+   ],
+   "calls": []
+  },
   "ci.yml": {
    "role": "Top CI workflow: governance, workflow lint, docs checks and the two cloud gates.",
    "triggers": [
@@ -85,7 +94,7 @@ const DATA = {
    ]
   },
   "aws-ci.yml": {
-   "role": "AWS quality gate: Python, templates and scripts, without credentials.",
+   "role": "AWS quality gate: Python, templates, Terraform and scripts, without credentials.",
    "triggers": [
     "called by ci.yml"
    ],
@@ -99,7 +108,7 @@ const DATA = {
    "calls": []
   },
   "custom-rules-scan.yml": {
-   "role": "Organization Checkov rules on the templates.",
+   "role": "Organization Checkov rules on aws/.",
    "triggers": [
     "push to develop or main",
     "pull request to develop or main"
@@ -389,12 +398,12 @@ const DATA = {
     }
    ]
   },
-  "scr": {
+  "tf": {
    "file": "aws-ci.yml",
-   "job": "scripts",
-   "name": "AWS scripts and evaluation",
-   "meta": "ubuntu-latest, 15 min. Called by ci.yml",
-   "summary": "Deploy scripts, evaluation code and workflow tests.",
+   "job": "terraform",
+   "name": "AWS Terraform",
+   "meta": "ubuntu-latest, 20 min. Called by ci.yml",
+   "summary": "Offline checks of the Terraform and Terragrunt tree with pinned binaries; no AWS account is used.",
    "tasks": [
     {
      "t": "Check out repository",
@@ -417,13 +426,82 @@ const DATA = {
      ]
     },
     {
+     "t": "Block pins and format",
+     "do": "Checks the pinned block tags and commits, then terraform and terragrunt formatting.",
+     "steps": [
+      "Terraform checks"
+     ],
+     "lines": [
+      75
+     ]
+    },
+    {
+     "t": "Validate and mocked tests",
+     "do": "Every component: validate and tests with mocked providers; the generated key policy must equal the reference.",
+     "steps": [
+      "Terraform checks"
+     ],
+     "lines": [
+      75
+     ]
+    },
+    {
+     "t": "Validate the units",
+     "do": "Every Terragrunt unit with mocked outputs; its provider lock file must not change.",
+     "steps": [
+      "Terraform checks"
+     ],
+     "lines": [
+      75
+     ]
+    },
+    {
+     "t": "Deploy script tests",
+     "do": "Clean stop at the time limit and plan guard, proven with the pinned binaries.",
+     "steps": [
+      "Terraform checks"
+     ],
+     "lines": [
+      75
+     ]
+    }
+   ]
+  },
+  "scr": {
+   "file": "aws-ci.yml",
+   "job": "scripts",
+   "name": "AWS scripts and evaluation",
+   "meta": "ubuntu-latest, 15 min. Called by ci.yml",
+   "summary": "Deploy scripts, evaluation code and workflow tests.",
+   "tasks": [
+    {
+     "t": "Check out repository",
+     "do": "Gets the code.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      84
+     ]
+    },
+    {
+     "t": "Set up Python",
+     "do": "setup-iac installs the pinned interpreter.",
+     "steps": [
+      "Setup Tools"
+     ],
+     "lines": [
+      89
+     ]
+    },
+    {
      "t": "Ruff and mypy",
      "do": "aws/scripts and aws/evaluation.",
      "steps": [
       "Scripts, evaluation and workflow tests"
      ],
      "lines": [
-      74
+      92
      ]
     },
     {
@@ -433,7 +511,7 @@ const DATA = {
       "Scripts, evaluation and workflow tests"
      ],
      "lines": [
-      74
+      92
      ]
     }
    ]
@@ -520,21 +598,222 @@ const DATA = {
     }
    ]
   },
+  "s_drift": {
+   "file": "security-scan.yml",
+   "job": "drift",
+   "name": "Template drift",
+   "meta": "ubuntu-latest, 10 min. Push and PR to develop or main, weekly and manual",
+   "summary": "This workflow is generated from a template of the rules repository; the copy must not differ from it.",
+   "tasks": [
+    {
+     "t": "Check the rules token",
+     "do": "A fork or Dependabot pull request without it skips the check with a warning; any other run fails.",
+     "steps": [
+      "Check that the rules token is available"
+     ],
+     "lines": [
+      33
+     ]
+    },
+    {
+     "t": "Check out code and template",
+     "do": "Only the template folder of the rules repository, at a pinned commit.",
+     "steps": [
+      "Check out the repository",
+      "Check out the rules at the pinned commit",
+      "Check what the rules checkout brought"
+     ],
+     "if": "the token is available",
+     "lines": [
+      49,
+      54,
+      66
+     ]
+    },
+    {
+     "t": "Install the generator",
+     "do": "Python 3.14 and hash-locked requirements.",
+     "steps": [
+      "Set up Python",
+      "Install the generator dependencies"
+     ],
+     "if": "the token is available",
+     "lines": [
+      78,
+      83
+     ]
+    },
+    {
+     "t": "Compare with the template",
+     "do": "Fails when the workflow or its files differ from the generator output.",
+     "steps": [
+      "Compare this copy with the template output"
+     ],
+     "if": "the token is available",
+     "lines": [
+      86
+     ]
+    }
+   ]
+  },
+  "s_audit": {
+   "file": "security-scan.yml",
+   "job": "pip-audit",
+   "name": "pip-audit",
+   "meta": "ubuntu-latest, 30 min. Push and PR to develop or main, weekly and manual",
+   "summary": "Known vulnerabilities in every Python dependency manifest.",
+   "tasks": [
+    {
+     "t": "Check out and set up",
+     "do": "Code, Python 3.14 and the scan tools.",
+     "steps": [
+      "Check out the repository",
+      "Set up Python",
+      "Install the scan tools"
+     ],
+     "lines": [
+      98,
+      102,
+      106
+     ]
+    },
+    {
+     "t": "Audit every manifest",
+     "do": "pip-audit over each dependency file.",
+     "steps": [
+      "Audit every dependency manifest"
+     ],
+     "lines": [
+      108
+     ]
+    },
+    {
+     "t": "Report that Snyk is skipped",
+     "do": "Writes a note when Snyk is not switched on.",
+     "steps": [
+      "Report that Snyk is skipped"
+     ],
+     "if": "SKIP_SNYK is not 'false'",
+     "lines": [
+      111
+     ]
+    }
+   ]
+  },
+  "s_snyk": {
+   "file": "security-scan.yml",
+   "job": "snyk",
+   "name": "Snyk Open Source",
+   "meta": "ubuntu-latest, 45 min. Only when SKIP_SNYK = false, after pip-audit",
+   "summary": "Second dependency check, switched on by a repository variable to save test credits.",
+   "tasks": [
+    {
+     "t": "Check out and set up",
+     "do": "Code with history, Python and the scan tools.",
+     "steps": [
+      "Check out the repository",
+      "Set up Python",
+      "Install the scan tools"
+     ],
+     "lines": [
+      127,
+      132,
+      136
+     ]
+    },
+    {
+     "t": "Test every manifest",
+     "do": "Snyk Open Source on each dependency file.",
+     "steps": [
+      "Test every dependency manifest"
+     ],
+     "lines": [
+      138
+     ]
+    }
+   ]
+  },
+  "s_leaks": {
+   "file": "security-scan.yml",
+   "job": "gitleaks",
+   "name": "gitleaks",
+   "meta": "ubuntu-latest, 20 min. Push and PR to develop or main, weekly and manual",
+   "summary": "Looks for secrets in the commits of the event.",
+   "tasks": [
+    {
+     "t": "Check out and set up",
+     "do": "Full history, Python and the scan tools.",
+     "steps": [
+      "Check out the repository with its full history",
+      "Set up Python",
+      "Install the scan tools"
+     ],
+     "lines": [
+      151,
+      156,
+      160
+     ]
+    },
+    {
+     "t": "Scan the commits",
+     "do": "gitleaks over the commits of this pull request or push.",
+     "steps": [
+      "Scan the commits of this event"
+     ],
+     "lines": [
+      162
+     ]
+    }
+   ]
+  },
+  "s_dep": {
+   "file": "security-scan.yml",
+   "job": "dependabot-coverage",
+   "name": "Dependabot coverage",
+   "meta": "ubuntu-latest, 10 min. Push and PR to develop or main, weekly and manual",
+   "summary": "Every dependency manifest must be covered by the Dependabot configuration.",
+   "tasks": [
+    {
+     "t": "Check out and set up",
+     "do": "Code, Python and the scan tools.",
+     "steps": [
+      "Check out the repository",
+      "Set up Python",
+      "Install the scan tools"
+     ],
+     "lines": [
+      176,
+      180,
+      184
+     ]
+    },
+    {
+     "t": "Check the configuration",
+     "do": "Compares the manifests with .github/dependabot.yml.",
+     "steps": [
+      "Check the Dependabot configuration"
+     ],
+     "lines": [
+      186
+     ]
+    }
+   ]
+  },
   "d_guard": {
    "file": "deploy.yml",
    "job": "deploy",
    "name": "Guards and setup",
-   "meta": "ubuntu-latest, 75 min, environment dev or prod, concurrency iac-<env>",
-   "summary": "Cheap refusals before any credential exists.",
+   "meta": "ubuntu-latest, 120 min, environment dev or prod, concurrency iac-<env>",
+   "summary": "Cheap refusals before any credential exists. The variable IAC_TOOL of the GitHub environment chooses the tool.",
    "tasks": [
     {
      "t": "Reject other IaC selector",
-     "do": "Only CloudFormation: the variable IAC_TOOL must be unset or 'cloudformation'.",
+     "do": "IAC_TOOL unset or 'cloudformation' (default), or 'terraform' in dev only.",
      "steps": [
       "Reject an unsupported IaC selector"
      ],
      "lines": [
-      58
+      63
      ]
     },
     {
@@ -544,7 +823,7 @@ const DATA = {
       "Checkout repository"
      ],
      "lines": [
-      65
+      75
      ]
     },
     {
@@ -554,21 +833,30 @@ const DATA = {
       "Validate the branch and the mode"
      ],
      "lines": [
-      70
+      80
      ]
     },
     {
-     "t": "Set up Python and SAM CLI",
-     "do": "Hash-locked requirements, SAM CLI in its own environment.",
+     "t": "Set up tools and libraries",
+     "do": "Python and hash-locked runtime requirements; Terraform and Terragrunt when selected.",
      "steps": [
       "Setup tools",
-      "Install script dependencies",
-      "Setup SAM CLI"
+      "Install script dependencies"
      ],
      "lines": [
-      100,
-      104,
-      111
+      110,
+      116
+     ]
+    },
+    {
+     "t": "Set up SAM CLI",
+     "do": "In its own environment.",
+     "steps": [
+      "Setup SAM CLI"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      123
      ]
     },
     {
@@ -578,7 +866,18 @@ const DATA = {
       "Build the packages"
      ],
      "lines": [
-      121
+      134
+     ]
+    },
+    {
+     "t": "Zip the packages",
+     "do": "tf_package.py: the same content gives the same file.",
+     "steps": [
+      "Zip the packages"
+     ],
+     "if": "IAC_TOOL is terraform",
+     "lines": [
+      140
      ]
     }
    ]
@@ -587,7 +886,7 @@ const DATA = {
    "file": "deploy.yml",
    "job": "deploy",
    "name": "Front checks",
-   "meta": "composite action front-checks",
+   "meta": "composite action front-checks (CloudFormation)",
    "summary": "Read-only checks before anything is changed.",
    "tasks": [
     {
@@ -597,7 +896,7 @@ const DATA = {
       "Front checks"
      ],
      "lines": [
-      128
+      146
      ]
     },
     {
@@ -607,7 +906,7 @@ const DATA = {
       "Front checks"
      ],
      "lines": [
-      128
+      146
      ]
     },
     {
@@ -617,7 +916,7 @@ const DATA = {
       "Front checks"
      ],
      "lines": [
-      128
+      146
      ]
     },
     {
@@ -627,7 +926,7 @@ const DATA = {
       "Front checks"
      ],
      "lines": [
-      128
+      146
      ]
     },
     {
@@ -637,7 +936,7 @@ const DATA = {
       "Front checks"
      ],
      "lines": [
-      128
+      146
      ]
     },
     {
@@ -648,7 +947,280 @@ const DATA = {
      ],
      "if": "environment is prod",
      "lines": [
-      128
+      146
+     ]
+    },
+    {
+     "t": "Check which tool owns dev",
+     "do": "tf_coexistence.py: stops when a Terraform state of dev still holds resources. A review mode only reports it.",
+     "steps": [
+      "Check which tool owns the environment"
+     ],
+     "if": "environment is dev",
+     "lines": [
+      193
+     ]
+    }
+   ]
+  },
+  "t_front": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Front checks, Terraform",
+   "meta": "dev only",
+   "summary": "Read-only checks, the state bucket and the packages. Nothing of the application is changed.",
+   "tasks": [
+    {
+     "t": "Check region and e-mail secret",
+     "do": "Region us-east-2 and SUPPORT_EMAIL set; only names are printed.",
+     "steps": [
+      "Validate environment configuration"
+     ],
+     "lines": [
+      163
+     ]
+    },
+    {
+     "t": "Assume the deploy role (OIDC)",
+     "do": "One hour session.",
+     "steps": [
+      "Configure AWS credentials (checks)"
+     ],
+     "lines": [
+      172
+     ]
+    },
+    {
+     "t": "Run the front checks",
+     "do": "Cognito values, NAT margin of 120 minutes, account, boundary, certificate, a free VPC slot and the artifacts bucket.",
+     "steps": [
+      "Front checks (Terraform)"
+     ],
+     "lines": [
+      181
+     ]
+    },
+    {
+     "t": "Check which tool owns dev",
+     "do": "Stops while the CloudFormation root stack exists. A review mode only reports it.",
+     "steps": [
+      "Check which tool owns the environment"
+     ],
+     "lines": [
+      193
+     ]
+    },
+    {
+     "t": "Check the state bucket",
+     "do": "Owned by the account baseline; it must exist and be listable.",
+     "steps": [
+      "Check the state bucket"
+     ],
+     "lines": [
+      200
+     ]
+    },
+    {
+     "t": "Read the state bucket name",
+     "do": "From SSM, masked at once.",
+     "steps": [
+      "Read the state bucket name"
+     ],
+     "lines": [
+      207
+     ]
+    },
+    {
+     "t": "Upload the packages",
+     "do": "Every mode: a plan reads the stored objects. An object already there is reused.",
+     "steps": [
+      "Upload the packages"
+     ],
+     "lines": [
+      219
+     ]
+    }
+   ]
+  },
+  "t_plat": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Platform group",
+   "meta": "tf_deploy.py, 25 min, own session",
+   "summary": "Four units in order: platform/security, network, data and services/scheduler.",
+   "tasks": [
+    {
+     "t": "Renew AWS credentials",
+     "do": "A fresh one hour session.",
+     "steps": [
+      "Renew AWS credentials (platform)"
+     ],
+     "lines": [
+      255
+     ]
+    },
+    {
+     "t": "Require the six units",
+     "do": "A missing unit stops the run before anything is planned.",
+     "steps": [
+      "Deploy the platform group"
+     ],
+     "lines": [
+      264
+     ]
+    },
+    {
+     "t": "Plan each unit to a file",
+     "do": "The plan is never printed or kept; only action, address and type.",
+     "steps": [
+      "Deploy the platform group"
+     ],
+     "lines": [
+      264
+     ]
+    },
+    {
+     "t": "Plan guard",
+     "do": "Refuses deletes, replacements and forgets outside the listed exceptions.",
+     "steps": [
+      "Deploy the platform group"
+     ],
+     "lines": [
+      264
+     ]
+    },
+    {
+     "t": "Apply that same file",
+     "do": "Stopped cleanly 5 minutes before the group limit; the next run continues. A locked state stops the run.",
+     "steps": [
+      "Deploy the platform group"
+     ],
+     "if": "mode is deploy",
+     "lines": [
+      264
+     ]
+    }
+   ]
+  },
+  "t_agent": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Agent group",
+   "meta": "tf_deploy.py, 50 min, own session",
+   "summary": "Unit services/agent: guardrail, calculate tool, gateway, harness and its live endpoint.",
+   "tasks": [
+    {
+     "t": "Renew AWS credentials",
+     "do": "A fresh one hour session.",
+     "steps": [
+      "Renew AWS credentials (agent)"
+     ],
+     "lines": [
+      277
+     ]
+    },
+    {
+     "t": "Look for an untracked endpoint",
+     "do": "A live endpoint in AWS that the state does not hold stops a deploy; a review only reports it.",
+     "steps": [
+      "Deploy the agent group"
+     ],
+     "lines": [
+      286
+     ]
+    },
+    {
+     "t": "Plan and guard",
+     "do": "Saved plan checked by the guard.",
+     "steps": [
+      "Deploy the agent group"
+     ],
+     "lines": [
+      286
+     ]
+    },
+    {
+     "t": "Apply that same file",
+     "do": "Only the checked plan is applied.",
+     "steps": [
+      "Deploy the agent group"
+     ],
+     "if": "mode is deploy",
+     "lines": [
+      286
+     ]
+    },
+    {
+     "t": "Second pass if the apply fails",
+     "do": "Planned, checked and applied once more when 15 minutes of the group are left.",
+     "steps": [
+      "Deploy the agent group"
+     ],
+     "if": "the first apply failed",
+     "lines": [
+      286
+     ]
+    },
+    {
+     "t": "Repair the live endpoint",
+     "do": "When live is not on the harness version, one update call moves it and it is compared again.",
+     "steps": [
+      "Deploy the agent group"
+     ],
+     "if": "mode is deploy",
+     "lines": [
+      286
+     ]
+    }
+   ]
+  },
+  "t_edge": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Edge group",
+   "meta": "tf_deploy.py, 25 min, own session",
+   "summary": "Unit edge/api: REST API, API function, quota table pointers and alarms.",
+   "tasks": [
+    {
+     "t": "Renew AWS credentials",
+     "do": "A fresh one hour session.",
+     "steps": [
+      "Renew AWS credentials (edge)"
+     ],
+     "lines": [
+      292
+     ]
+    },
+    {
+     "t": "Turn the NAT on",
+     "do": "Invokes the NAT function and waits, before the API unit.",
+     "steps": [
+      "Deploy the edge group"
+     ],
+     "if": "mode is deploy",
+     "lines": [
+      301
+     ]
+    },
+    {
+     "t": "Plan and guard",
+     "do": "Saved plan checked by the guard.",
+     "steps": [
+      "Deploy the edge group"
+     ],
+     "lines": [
+      301
+     ]
+    },
+    {
+     "t": "Apply that same file",
+     "do": "Only the checked plan is applied.",
+     "steps": [
+      "Deploy the edge group"
+     ],
+     "if": "mode is deploy",
+     "lines": [
+      301
      ]
     }
    ]
@@ -658,7 +1230,7 @@ const DATA = {
    "job": "deploy",
    "name": "Change set and deploy",
    "meta": "cfn_deploy.py deploy --env <env>",
-   "summary": "One guarded root change set with its nested stacks, then the steps after the execution.",
+   "summary": "CloudFormation path: one guarded root change set with its nested stacks, then the steps after the execution.",
    "tasks": [
     {
      "t": "Renew AWS credentials",
@@ -667,7 +1239,7 @@ const DATA = {
       "Renew AWS credentials (deploy)"
      ],
      "lines": [
-      144
+      226
      ]
     },
     {
@@ -677,7 +1249,7 @@ const DATA = {
       "Deploy"
      ],
      "lines": [
-      154
+      237
      ]
     },
     {
@@ -687,7 +1259,7 @@ const DATA = {
       "Deploy"
      ],
      "lines": [
-      154
+      237
      ]
     },
     {
@@ -697,7 +1269,7 @@ const DATA = {
       "Deploy"
      ],
      "lines": [
-      154
+      237
      ]
     },
     {
@@ -708,7 +1280,7 @@ const DATA = {
      ],
      "if": "mode is deploy",
      "lines": [
-      154
+      237
      ]
     },
     {
@@ -719,7 +1291,7 @@ const DATA = {
      ],
      "if": "environment is prod",
      "lines": [
-      154
+      237
      ]
     },
     {
@@ -730,7 +1302,7 @@ const DATA = {
      ],
      "if": "mode is deploy",
      "lines": [
-      154
+      237
      ]
     },
     {
@@ -741,7 +1313,7 @@ const DATA = {
      ],
      "if": "mode is deploy",
      "lines": [
-      154
+      237
      ]
     }
    ]
@@ -761,7 +1333,7 @@ const DATA = {
      ],
      "if": "mode is deploy",
      "lines": [
-      169
+      308
      ]
     },
     {
@@ -772,7 +1344,7 @@ const DATA = {
      ],
      "if": "mode is deploy",
      "lines": [
-      179
+      318
      ]
     },
     {
@@ -781,9 +1353,9 @@ const DATA = {
      "steps": [
       "Rehearse nested stack policies"
      ],
-     "if": "environment is dev and mode is deploy",
+     "if": "dev, mode deploy, CloudFormation",
      "lines": [
-      189
+      328
      ]
     }
    ]
@@ -792,17 +1364,17 @@ const DATA = {
    "file": "destroy-dev.yml",
    "job": "destroy",
    "name": "Request and login",
-   "meta": "ubuntu-latest, 150 min, environment dev, concurrency iac-dev (shared with deploy)",
-   "summary": "Refuses a wrong request before anything is read from AWS.",
+   "meta": "ubuntu-latest, 270 min, environment dev, concurrency iac-dev (shared with deploy)",
+   "summary": "Refuses a wrong request before anything is changed.",
    "tasks": [
     {
      "t": "Reject other IaC selector",
-     "do": "IAC_TOOL must be unset or 'cloudformation'.",
+     "do": "IAC_TOOL unset, 'cloudformation' or 'terraform'.",
      "steps": [
       "Reject an unsupported IaC selector"
      ],
      "lines": [
-      47
+      49
      ]
     },
     {
@@ -812,7 +1384,7 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      54
+      59
      ]
     },
     {
@@ -822,19 +1394,19 @@ const DATA = {
       "Validate the request"
      ],
      "lines": [
-      57
+      64
      ]
     },
     {
-     "t": "Set up Python and libraries",
-     "do": "Hash-locked runtime requirements.",
+     "t": "Set up tools and libraries",
+     "do": "Hash-locked runtime requirements; Terraform and Terragrunt when selected.",
      "steps": [
-      "Setup Python",
+      "Setup tools",
       "Install script dependencies"
      ],
      "lines": [
-      77,
-      83
+      86,
+      92
      ]
     },
     {
@@ -844,7 +1416,7 @@ const DATA = {
       "Validate environment configuration"
      ],
      "lines": [
-      90
+      99
      ]
     },
     {
@@ -854,7 +1426,7 @@ const DATA = {
       "Configure AWS Credentials"
      ],
      "lines": [
-      102
+      111
      ]
     },
     {
@@ -864,7 +1436,28 @@ const DATA = {
       "Check the account"
      ],
      "lines": [
-      112
+      121
+     ]
+    },
+    {
+     "t": "Check which tool owns dev",
+     "do": "The other tool present stops the run; Terraform also stops when its states own nothing.",
+     "steps": [
+      "Check which tool owns dev"
+     ],
+     "lines": [
+      130
+     ]
+    },
+    {
+     "t": "Read the state bucket name",
+     "do": "From SSM, masked at once.",
+     "steps": [
+      "Read the state bucket name"
+     ],
+     "if": "IAC_TOOL is terraform",
+     "lines": [
+      136
      ]
     }
    ]
@@ -873,7 +1466,7 @@ const DATA = {
    "file": "destroy-dev.yml",
    "job": "destroy",
    "name": "Plan or destroy",
-   "meta": "cfn_destroy.py --env dev",
+   "meta": "cfn_destroy.py --env dev, 150 min (CloudFormation)",
    "summary": "Plan only reads. Destroy removes the NAT gateway and then the root stack.",
    "tasks": [
     {
@@ -884,7 +1477,7 @@ const DATA = {
      ],
      "if": "mode is destroy",
      "lines": [
-      121
+      148
      ]
     },
     {
@@ -894,7 +1487,7 @@ const DATA = {
       "Plan or destroy"
      ],
      "lines": [
-      121
+      148
      ]
     },
     {
@@ -905,7 +1498,7 @@ const DATA = {
      ],
      "if": "mode is plan",
      "lines": [
-      121
+      148
      ]
     },
     {
@@ -916,7 +1509,7 @@ const DATA = {
      ],
      "if": "mode is destroy",
      "lines": [
-      121
+      148
      ]
     },
     {
@@ -927,7 +1520,282 @@ const DATA = {
      ],
      "if": "mode is destroy",
      "lines": [
-      121
+      148
+     ]
+    }
+   ]
+  },
+  "x_edge": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "1. Edge",
+   "meta": "tf_deploy.py, 25 min, own session",
+   "summary": "First Terraform step: unit edge/api.",
+   "tasks": [
+    {
+     "t": "Renew AWS credentials",
+     "do": "A fresh one hour session.",
+     "steps": [
+      "Renew AWS Credentials (edge)"
+     ],
+     "lines": [
+      163
+     ]
+    },
+    {
+     "t": "Refuse near the 08:00 NAT on",
+     "do": "A margin of 270 minutes, covering the whole job.",
+     "steps": [
+      "Destroy edge"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      172
+     ]
+    },
+    {
+     "t": "Clear the way",
+     "do": "Alias contract, then NAT off and awaited when one is live, then blockers. Mode plan only reads.",
+     "steps": [
+      "Destroy edge"
+     ],
+     "lines": [
+      172
+     ]
+    },
+    {
+     "t": "Destroy plan and guard",
+     "do": "Saved destroy plan; only deletes of objects the state holds pass.",
+     "steps": [
+      "Destroy edge"
+     ],
+     "lines": [
+      172
+     ]
+    },
+    {
+     "t": "Apply that same file",
+     "do": "Removes the unit.",
+     "steps": [
+      "Destroy edge"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      172
+     ]
+    }
+   ]
+  },
+  "x_agent": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "2. Agent",
+   "meta": "tf_deploy.py, 50 min, own session",
+   "summary": "Unit services/agent.",
+   "tasks": [
+    {
+     "t": "Renew AWS credentials",
+     "do": "A fresh one hour session.",
+     "steps": [
+      "Renew AWS Credentials (agent)"
+     ],
+     "lines": [
+      185
+     ]
+    },
+    {
+     "t": "Clear the way",
+     "do": "Alias contract, then NAT off and awaited when one is live, then blockers. Mode plan only reads.",
+     "steps": [
+      "Destroy agent"
+     ],
+     "lines": [
+      194
+     ]
+    },
+    {
+     "t": "Delete an untracked endpoint",
+     "do": "A live endpoint that is not in the state is deleted first; a plan only says so.",
+     "steps": [
+      "Destroy agent"
+     ],
+     "if": "it is not in the state",
+     "lines": [
+      194
+     ]
+    },
+    {
+     "t": "Destroy plan, guard, apply",
+     "do": "Same file that was checked; mode plan applies nothing.",
+     "steps": [
+      "Destroy agent"
+     ],
+     "lines": [
+      194
+     ]
+    },
+    {
+     "t": "Confirm the harness is gone",
+     "do": "Asks AWS directly, then removes its runtime log groups.",
+     "steps": [
+      "Destroy agent"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      194
+     ]
+    }
+   ]
+  },
+  "x_plat": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "3. Platform",
+   "meta": "tf_deploy.py, 25 min, own session",
+   "summary": "Units services/scheduler, platform/data and platform/security, in this order.",
+   "tasks": [
+    {
+     "t": "Renew AWS credentials",
+     "do": "A fresh one hour session.",
+     "steps": [
+      "Renew AWS Credentials (platform)"
+     ],
+     "lines": [
+      200
+     ]
+    },
+    {
+     "t": "Clear the way",
+     "do": "Alias contract, then NAT off and awaited when one is live, then blockers. Mode plan only reads.",
+     "steps": [
+      "Destroy platform"
+     ],
+     "lines": [
+      209
+     ]
+    },
+    {
+     "t": "Destroy plan, guard, apply",
+     "do": "Unit by unit; a unit with nothing in its state is skipped.",
+     "steps": [
+      "Destroy platform"
+     ],
+     "lines": [
+      209
+     ]
+    }
+   ]
+  },
+  "x_net": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "4. Network",
+   "meta": "tf_deploy.py, 45 min, own session",
+   "summary": "Unit platform/network, last. AWS can keep the harness network interfaces for a while.",
+   "tasks": [
+    {
+     "t": "Renew AWS credentials",
+     "do": "A fresh one hour session.",
+     "steps": [
+      "Renew AWS Credentials (network)"
+     ],
+     "lines": [
+      215
+     ]
+    },
+    {
+     "t": "Clear the way",
+     "do": "Alias contract, then NAT off and awaited when one is live, then blockers. Mode plan only reads.",
+     "steps": [
+      "Destroy network"
+     ],
+     "lines": [
+      224
+     ]
+    },
+    {
+     "t": "Destroy plan, guard, apply",
+     "do": "A failure here does not end the job in mode destroy: the retries follow.",
+     "steps": [
+      "Destroy network"
+     ],
+     "lines": [
+      224
+     ]
+    }
+   ]
+  },
+  "x_retry": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "Network retries",
+   "meta": "up to 3, 45 min each, mode destroy only",
+   "summary": "Each retry runs only after the previous try failed.",
+   "tasks": [
+    {
+     "t": "Renew credentials, retry 1",
+     "do": "A fresh one hour session.",
+     "steps": [
+      "Renew AWS Credentials (network, retry 1)"
+     ],
+     "if": "the previous try failed",
+     "lines": [
+      232
+     ]
+    },
+    {
+     "t": "Wait and retry 1",
+     "do": "Waits for the network interfaces to be released, then plan, guard and apply. Needs 50 minutes of the job left.",
+     "steps": [
+      "Destroy network, retry 1"
+     ],
+     "if": "the previous try failed",
+     "lines": [
+      241
+     ]
+    },
+    {
+     "t": "Renew credentials, retry 2",
+     "do": "A fresh one hour session.",
+     "steps": [
+      "Renew AWS Credentials (network, retry 2)"
+     ],
+     "if": "the previous try failed",
+     "lines": [
+      249
+     ]
+    },
+    {
+     "t": "Wait and retry 2",
+     "do": "Waits for the network interfaces to be released, then plan, guard and apply. Needs 50 minutes of the job left.",
+     "steps": [
+      "Destroy network, retry 2"
+     ],
+     "if": "the previous try failed",
+     "lines": [
+      258
+     ]
+    },
+    {
+     "t": "Renew credentials, retry 3",
+     "do": "A fresh one hour session.",
+     "steps": [
+      "Renew AWS Credentials (network, retry 3)"
+     ],
+     "if": "the previous try failed",
+     "lines": [
+      266
+     ]
+    },
+    {
+     "t": "Wait and retry 3",
+     "do": "Waits for the network interfaces to be released, then plan, guard and apply. Needs 50 minutes of the job left.",
+     "steps": [
+      "Destroy network, retry 3"
+     ],
+     "if": "the previous try failed",
+     "lines": [
+      275
      ]
     }
    ]
@@ -937,7 +1805,7 @@ const DATA = {
    "job": "destroy",
    "name": "Leftover check",
    "meta": "runs even when the destroy failed",
-   "summary": "Lists what is left by the repository tags; it fails when something remains.",
+   "summary": "Lists what is left by the repository tags and names; it fails when something remains.",
    "tasks": [
     {
      "t": "Renew AWS credentials",
@@ -948,19 +1816,19 @@ const DATA = {
      "if": "mode is destroy and the login worked",
      "always": true,
      "lines": [
-      136
+      287
      ]
     },
     {
      "t": "Verify nothing is left behind",
-     "do": "post_destroy_check.py: NAT gateways, Elastic IPs and tagged resources; 4 passes, 60 s apart. Keys pending deletion do not count.",
+     "do": "post_destroy_check.py: NAT gateways, Elastic IPs, tagged resources, colliding names and, in dev, empty Terraform states; 4 passes, 60 s apart.",
      "steps": [
       "Verify nothing is left behind"
      ],
      "if": "mode is destroy and the login worked",
      "always": true,
      "lines": [
-      145
+      296
      ]
     }
    ]
@@ -971,7 +1839,7 @@ const DATA = {
    "id": "pr-ok",
    "group": "Pull requests",
    "title": "PR to develop, all green",
-   "desc": "A pull request runs the seven CI jobs and, as a separate workflow, the custom rules scan with dev controls. Nothing touches AWS.",
+   "desc": "A pull request runs the eight CI jobs and, as separate workflows, the custom rules scan with dev controls and the security scan. Nothing touches AWS.",
    "result": "Checks pass; merging is a separate decision.",
    "trigger": {
     "type": "pr",
@@ -1011,21 +1879,27 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -1074,21 +1948,27 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml",
      "name": "Custom rules scan (prod)"
     }
@@ -1138,21 +2018,27 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml",
      "outcome": "skipped",
      "note": "Skipped: no access to the secret."
@@ -1213,9 +2099,17 @@ const DATA = {
      "note": "Skipped by RUN_CI_ON_GITHUB."
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "ci.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "ci.yml",
      "outcome": "skipped",
      "note": "Skipped by RUN_CI_ON_GITHUB."
@@ -1223,7 +2117,7 @@ const DATA = {
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "ci.yml",
      "outcome": "skipped",
      "note": "Skipped by RUN_CI_ON_GITHUB."
@@ -1231,7 +2125,7 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml",
      "outcome": "skipped",
      "note": "Skipped by RUN_CI_ON_GITHUB."
@@ -1285,21 +2179,27 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -1351,21 +2251,27 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -1414,21 +2320,27 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "ci.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "ci.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "ci.yml"
     },
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml",
      "outcome": "failed",
      "failAt": 3
@@ -1499,9 +2411,19 @@ const DATA = {
      ]
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "skip": [
+      5
+     ]
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "ci.yml",
      "outcome": "canceled",
      "skip": [
@@ -1511,7 +2433,7 @@ const DATA = {
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "ci.yml",
      "outcome": "canceled",
      "skip": [
@@ -1564,15 +2486,21 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml"
     },
     {
@@ -1585,6 +2513,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -1620,7 +2549,7 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -1679,9 +2608,17 @@ const DATA = {
      "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml",
      "outcome": "skipped",
      "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
@@ -1689,7 +2626,7 @@ const DATA = {
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml",
      "outcome": "skipped",
      "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
@@ -1704,6 +2641,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -1743,7 +2681,7 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -1802,9 +2740,17 @@ const DATA = {
      "note": "Skipped by RUN_CI_ON_GITHUB."
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped by RUN_CI_ON_GITHUB."
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml",
      "outcome": "skipped",
      "note": "Skipped by RUN_CI_ON_GITHUB."
@@ -1812,7 +2758,7 @@ const DATA = {
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml",
      "outcome": "skipped",
      "note": "Skipped by RUN_CI_ON_GITHUB."
@@ -1827,6 +2773,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -1866,7 +2813,7 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml",
      "outcome": "skipped"
     }
@@ -1919,15 +2866,21 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml"
     },
     {
@@ -1940,6 +2893,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -2021,15 +2975,21 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml"
     },
     {
@@ -2042,6 +3002,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -2131,15 +3092,21 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml"
     },
     {
@@ -2152,6 +3119,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -2238,9 +3206,15 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml",
      "outcome": "failed",
      "failAt": 3,
@@ -2249,7 +3223,7 @@ const DATA = {
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml"
     },
     {
@@ -2262,6 +3236,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -2301,7 +3276,7 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -2350,15 +3325,21 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml"
     },
     {
@@ -2371,6 +3352,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -2458,15 +3440,21 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml"
     },
     {
@@ -2479,6 +3467,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -2521,8 +3510,121 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "dev-owner",
+   "group": "Deploy DEV",
+   "title": "Terraform still owns dev",
+   "desc": "The CloudFormation path is selected while a Terraform state of dev holds resources.",
+   "result": "Stopped before any write; destroy dev with Terraform first.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 7,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "tf",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "front",
+     "stage": "d_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 6,
+     "note": "The owner is named."
+    },
+    {
+     "id": "run",
+     "stage": "d_run",
+     "lane": 0,
+     "after": [
+      "front"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "run"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
     }
    ]
   },
@@ -2530,7 +3632,7 @@ const DATA = {
    "id": "dev-natmargin",
    "group": "Deploy DEV",
    "title": "Too close to the NAT off time",
-   "desc": "A dev run starts within 90 minutes before 22:00 America/Panama. The check also refuses the review modes.",
+   "desc": "A dev run starts within 90 minutes before 22:00 America/Panama (120 with Terraform). The check also refuses the review modes.",
    "result": "Refused before any change; start earlier or after 22:00.",
    "trigger": {
     "type": "push",
@@ -2570,15 +3672,21 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml"
     },
     {
@@ -2591,6 +3699,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -2633,7 +3742,7 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -2682,15 +3791,21 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml"
     },
     {
@@ -2703,6 +3818,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -2743,7 +3859,7 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -2792,15 +3908,21 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml"
     },
     {
@@ -2813,6 +3935,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -2853,7 +3976,7 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -2902,15 +4025,21 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-dev.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-dev.yml"
     },
     {
@@ -2923,6 +4052,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -2961,8 +4091,1392 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "tf-push",
+   "group": "Deploy DEV (Terraform)",
+   "title": "Push to develop, all green",
+   "desc": "IAC_TOOL of the dev environment is 'terraform' and DEPLOY_ON_PUSH is true. CI, then the same guards, front checks and three groups of units.",
+   "result": "Six units applied, NAT on, smoke test passed.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 7,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "tf",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tfront",
+     "stage": "t_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "plat",
+     "stage": "t_plat",
+     "lane": 0,
+     "after": [
+      "tfront"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "agent",
+     "stage": "t_agent",
+     "lane": 0,
+     "after": [
+      "plat"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      4
+     ]
+    },
+    {
+     "id": "edge",
+     "stage": "t_edge",
+     "lane": 0,
+     "after": [
+      "agent"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "edge"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "rules",
+     "stage": "rules",
+     "lane": 8,
+     "via": "custom-rules-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "tf-manual",
+   "group": "Deploy DEV (Terraform)",
+   "title": "Manual deploy, mode deploy",
+   "desc": "Run workflow on develop with the Terraform tool selected.",
+   "result": "Dev is deployed and smoke tested.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = deploy"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 7,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "tf",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tfront",
+     "stage": "t_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "plat",
+     "stage": "t_plat",
+     "lane": 0,
+     "after": [
+      "tfront"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "agent",
+     "stage": "t_agent",
+     "lane": 0,
+     "after": [
+      "plat"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      4
+     ]
+    },
+    {
+     "id": "edge",
+     "stage": "t_edge",
+     "lane": 0,
+     "after": [
+      "agent"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "edge"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tf-review",
+   "group": "Deploy DEV (Terraform)",
+   "title": "Review only (also evidence)",
+   "desc": "Both review modes plan and check each unit and apply nothing. Units not created yet are planned with placeholder values.",
+   "result": "Changes are listed by action, address and type; no NAT on and no smoke test. The packages are still uploaded.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = review-only"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 7,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "tf",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tfront",
+     "stage": "t_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "plat",
+     "stage": "t_plat",
+     "lane": 0,
+     "after": [
+      "tfront"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      4
+     ]
+    },
+    {
+     "id": "agent",
+     "stage": "t_agent",
+     "lane": 0,
+     "after": [
+      "plat"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      3,
+      4,
+      5
+     ]
+    },
+    {
+     "id": "edge",
+     "stage": "t_edge",
+     "lane": 0,
+     "after": [
+      "agent"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      1,
+      3
+     ]
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "edge"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      2
+     ],
+     "outcome": "skipped",
+     "note": "Only in mode deploy."
+    }
+   ]
+  },
+  {
+   "id": "tf-owner",
+   "group": "Deploy DEV (Terraform)",
+   "title": "CloudFormation still owns dev",
+   "desc": "The CloudFormation root stack exists.",
+   "result": "Stopped before any write; destroy dev with CloudFormation first.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = deploy"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 7,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "tf",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tfront",
+     "stage": "t_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "The owner is named."
+    },
+    {
+     "id": "plat",
+     "stage": "t_plat",
+     "lane": 0,
+     "after": [
+      "tfront"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "agent",
+     "stage": "t_agent",
+     "lane": 0,
+     "after": [
+      "plat"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "edge",
+     "stage": "t_edge",
+     "lane": 0,
+     "after": [
+      "agent"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "edge"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      2
+     ],
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    }
+   ]
+  },
+  {
+   "id": "tf-guard",
+   "group": "Deploy DEV (Terraform)",
+   "title": "Plan guard refuses",
+   "desc": "A plan would delete, replace or forget something outside the listed exceptions.",
+   "result": "That plan is not applied. Units applied before it stay.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = deploy"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 7,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "tf",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tfront",
+     "stage": "t_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "plat",
+     "stage": "t_plat",
+     "lane": 0,
+     "after": [
+      "tfront"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "Action, address and type are shown."
+    },
+    {
+     "id": "agent",
+     "stage": "t_agent",
+     "lane": 0,
+     "after": [
+      "plat"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "edge",
+     "stage": "t_edge",
+     "lane": 0,
+     "after": [
+      "agent"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "edge"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      2
+     ],
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    }
+   ]
+  },
+  {
+   "id": "tf-second",
+   "group": "Deploy DEV (Terraform)",
+   "title": "Agent apply needs a second pass",
+   "desc": "The first apply of the agent unit fails and at least 15 minutes of the group are left.",
+   "result": "The unit is planned, checked and applied again; the run goes on.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = deploy"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 7,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "tf",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tfront",
+     "stage": "t_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "plat",
+     "stage": "t_plat",
+     "lane": 0,
+     "after": [
+      "tfront"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "agent",
+     "stage": "t_agent",
+     "lane": 0,
+     "after": [
+      "plat"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "edge",
+     "stage": "t_edge",
+     "lane": 0,
+     "after": [
+      "agent"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "edge"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tf-fail",
+   "group": "Deploy DEV (Terraform)",
+   "title": "Agent apply fails twice",
+   "desc": "The second pass fails too, or less than 15 minutes of the group are left.",
+   "result": "The job fails; what was applied stays and the next run continues. A failed creation may need Destroy DEV.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = deploy"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 7,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "tf",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tfront",
+     "stage": "t_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "plat",
+     "stage": "t_plat",
+     "lane": 0,
+     "after": [
+      "tfront"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "agent",
+     "stage": "t_agent",
+     "lane": 0,
+     "after": [
+      "plat"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 4,
+     "note": "Run again to continue."
+    },
+    {
+     "id": "edge",
+     "stage": "t_edge",
+     "lane": 0,
+     "after": [
+      "agent"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "edge"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      2
+     ],
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    }
+   ]
+  },
+  {
+   "id": "tf-endpoint",
+   "group": "Deploy DEV (Terraform)",
+   "title": "Untracked live endpoint",
+   "desc": "A creation that was cut left the live endpoint in AWS and not in the state.",
+   "result": "The deploy stops: run Destroy DEV, which deletes it, and deploy again.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = deploy"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 7,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "tf",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tfront",
+     "stage": "t_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "plat",
+     "stage": "t_plat",
+     "lane": 0,
+     "after": [
+      "tfront"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "agent",
+     "stage": "t_agent",
+     "lane": 0,
+     "after": [
+      "plat"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Found before the plan."
+    },
+    {
+     "id": "edge",
+     "stage": "t_edge",
+     "lane": 0,
+     "after": [
+      "agent"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "edge"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      2
+     ],
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    }
+   ]
+  },
+  {
+   "id": "tf-limit",
+   "group": "Deploy DEV (Terraform)",
+   "title": "Group reaches its time limit",
+   "desc": "Terraform is interrupted 5 minutes before the limit so that it saves its state and releases the lock.",
+   "result": "The job fails; the next run continues from there. Nothing is unlocked automatically.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = deploy"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 7,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "tf",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tfront",
+     "stage": "t_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "plat",
+     "stage": "t_plat",
+     "lane": 0,
+     "after": [
+      "tfront"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 4,
+     "note": "Stopped at the limit."
+    },
+    {
+     "id": "agent",
+     "stage": "t_agent",
+     "lane": 0,
+     "after": [
+      "plat"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "edge",
+     "stage": "t_edge",
+     "lane": 0,
+     "after": [
+      "agent"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "edge"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      2
+     ],
+     "outcome": "skipped",
+     "note": "Not run: an earlier part failed."
+    }
+   ]
+  },
+  {
+   "id": "tf-smoke",
+   "group": "Deploy DEV (Terraform)",
+   "title": "Smoke test fails",
+   "desc": "The units are applied but the domain does not answer as expected.",
+   "result": "The job fails. There is no automatic rollback.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "deploy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = deploy"
+    ]
+   },
+   "stages": [
+    {
+     "id": "gov",
+     "stage": "gov",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "lint",
+     "stage": "lint",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "docs",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "py",
+     "stage": "py",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "cfn",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "scr",
+     "stage": "scr",
+     "lane": 6,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "az",
+     "stage": "az",
+     "lane": 7,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "guard",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "gov",
+      "lint",
+      "docs",
+      "py",
+      "cfn",
+      "tf",
+      "scr",
+      "az"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tfront",
+     "stage": "t_front",
+     "lane": 0,
+     "after": [
+      "guard"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "plat",
+     "stage": "t_plat",
+     "lane": 0,
+     "after": [
+      "tfront"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "agent",
+     "stage": "t_agent",
+     "lane": 0,
+     "after": [
+      "plat"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      4
+     ]
+    },
+    {
+     "id": "edge",
+     "stage": "t_edge",
+     "lane": 0,
+     "after": [
+      "agent"
+     ],
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "after",
+     "stage": "d_after",
+     "lane": 0,
+     "after": [
+      "edge"
+     ],
+     "via": "deploy-dev.yml",
+     "skip": [
+      2
+     ],
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "The reason is printed, without identifiers."
     }
    ]
   },
@@ -3010,15 +5524,21 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-prod.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-prod.yml"
     },
     {
@@ -3031,6 +5551,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -3044,7 +5565,10 @@ const DATA = {
      "after": [
       "guard"
      ],
-     "via": "deploy-prod.yml"
+     "via": "deploy-prod.yml",
+     "skip": [
+      6
+     ]
     },
     {
      "id": "run",
@@ -3070,7 +5594,7 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -3119,15 +5643,21 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-prod.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-prod.yml"
     },
     {
@@ -3140,6 +5670,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -3153,7 +5684,10 @@ const DATA = {
      "after": [
       "guard"
      ],
-     "via": "deploy-prod.yml"
+     "via": "deploy-prod.yml",
+     "skip": [
+      6
+     ]
     },
     {
      "id": "run",
@@ -3232,9 +5766,17 @@ const DATA = {
      "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-prod.yml",
      "outcome": "skipped",
      "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
@@ -3242,7 +5784,7 @@ const DATA = {
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-prod.yml",
      "outcome": "skipped",
      "note": "Skipped: DEPLOY_ON_PUSH is not 'true'."
@@ -3257,6 +5799,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -3296,7 +5839,7 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -3345,15 +5888,21 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-prod.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-prod.yml"
     },
     {
@@ -3366,6 +5915,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -3454,15 +6004,21 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "tf",
+     "stage": "tf",
+     "lane": 5,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "scr",
      "stage": "scr",
-     "lane": 5,
+     "lane": 6,
      "via": "deploy-prod.yml"
     },
     {
      "id": "az",
      "stage": "az",
-     "lane": 6,
+     "lane": 7,
      "via": "deploy-prod.yml"
     },
     {
@@ -3475,6 +6031,7 @@ const DATA = {
       "docs",
       "py",
       "cfn",
+      "tf",
       "scr",
       "az"
      ],
@@ -3491,7 +6048,10 @@ const DATA = {
      "via": "deploy-prod.yml",
      "outcome": "failed",
      "failAt": 5,
-     "note": "The variable is named, never its value."
+     "note": "The variable is named, never its value.",
+     "skip": [
+      6
+     ]
     },
     {
      "id": "run",
@@ -3518,7 +6078,7 @@ const DATA = {
     {
      "id": "rules",
      "stage": "rules",
-     "lane": 7,
+     "lane": 8,
      "via": "custom-rules-scan.yml"
     }
    ]
@@ -3710,6 +6270,465 @@ const DATA = {
       "xr"
      ],
      "outcome": "skipped"
+    }
+   ]
+  },
+  {
+   "id": "tx-plan",
+   "group": "Destroy DEV (Terraform)",
+   "title": "Plan (default)",
+   "desc": "Reads only: NAT, blockers and a guarded destroy plan of every unit that has resources. Read from the workflow and scripts; a Terraform destroy has not been run.",
+   "result": "Nothing is changed.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = plan"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml"
+    },
+    {
+     "id": "e",
+     "stage": "x_edge",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "skip": [
+      1,
+      4
+     ]
+    },
+    {
+     "id": "a",
+     "stage": "x_agent",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "e"
+     ],
+     "skip": [
+      2,
+      4
+     ]
+    },
+    {
+     "id": "p",
+     "stage": "x_plat",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "a"
+     ]
+    },
+    {
+     "id": "n",
+     "stage": "x_net",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "p"
+     ]
+    },
+    {
+     "id": "r",
+     "stage": "x_retry",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "n"
+     ],
+     "outcome": "skipped",
+     "note": "Only in mode destroy."
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "r"
+     ],
+     "always": true,
+     "outcome": "skipped",
+     "note": "Only in mode destroy."
+    }
+   ]
+  },
+  {
+   "id": "tx-ok",
+   "group": "Destroy DEV (Terraform)",
+   "title": "Destroy, expected order",
+   "desc": "Edge, agent, platform, network, then the leftover check. Read from the workflow and scripts; a Terraform destroy has not been run.",
+   "result": "Expected: states empty and nothing left with the repository tags.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = destroy",
+     "confirm = repository name"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml"
+    },
+    {
+     "id": "e",
+     "stage": "x_edge",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ]
+    },
+    {
+     "id": "a",
+     "stage": "x_agent",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "e"
+     ],
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "p",
+     "stage": "x_plat",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "a"
+     ]
+    },
+    {
+     "id": "n",
+     "stage": "x_net",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "p"
+     ]
+    },
+    {
+     "id": "r",
+     "stage": "x_retry",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "n"
+     ],
+     "outcome": "skipped",
+     "note": "Only after a failed network destroy."
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "r"
+     ],
+     "always": true
+    }
+   ]
+  },
+  {
+   "id": "tx-retry",
+   "group": "Destroy DEV (Terraform)",
+   "title": "Network needs a retry",
+   "desc": "The network destroy fails while AWS holds the harness interfaces; a retry finishes it. Read from the workflow and scripts; a Terraform destroy has not been run.",
+   "result": "Expected: the first retry removes the network; retries 2 and 3 do not run.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = destroy",
+     "confirm = repository name"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml"
+    },
+    {
+     "id": "e",
+     "stage": "x_edge",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ]
+    },
+    {
+     "id": "a",
+     "stage": "x_agent",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "e"
+     ],
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "p",
+     "stage": "x_plat",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "a"
+     ]
+    },
+    {
+     "id": "n",
+     "stage": "x_net",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "p"
+     ],
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "The job goes on."
+    },
+    {
+     "id": "r",
+     "stage": "x_retry",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "n"
+     ],
+     "always": true,
+     "skip": [
+      2,
+      3,
+      4,
+      5
+     ]
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "r"
+     ],
+     "always": true
+    }
+   ]
+  },
+  {
+   "id": "tx-stuck",
+   "group": "Destroy DEV (Terraform)",
+   "title": "Network never releases",
+   "desc": "All retries fail, or less than 50 minutes of the job are left. Read from the workflow and scripts; a Terraform destroy has not been run.",
+   "result": "The job fails and reports what is left; run Destroy DEV again.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = destroy",
+     "confirm = repository name"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml"
+    },
+    {
+     "id": "e",
+     "stage": "x_edge",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ]
+    },
+    {
+     "id": "a",
+     "stage": "x_agent",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "e"
+     ],
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "p",
+     "stage": "x_plat",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "a"
+     ]
+    },
+    {
+     "id": "n",
+     "stage": "x_net",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "p"
+     ],
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "The job goes on."
+    },
+    {
+     "id": "r",
+     "stage": "x_retry",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "n"
+     ],
+     "always": true,
+     "outcome": "failed",
+     "failAt": 5,
+     "note": "Resources and interfaces left are counted."
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "r"
+     ],
+     "always": true,
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Leftovers are listed."
+    }
+   ]
+  },
+  {
+   "id": "tx-fail",
+   "group": "Destroy DEV (Terraform)",
+   "title": "A unit fails to destroy",
+   "desc": "The agent step fails; later units are not touched. Read from the workflow and scripts; a Terraform destroy has not been run.",
+   "result": "The job fails; the leftover check still runs and lists what remains.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "entry": "destroy-dev.yml",
+    "inputs": [
+     "IAC_TOOL = terraform",
+     "mode = destroy",
+     "confirm = repository name"
+    ]
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml"
+    },
+    {
+     "id": "e",
+     "stage": "x_edge",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ]
+    },
+    {
+     "id": "a",
+     "stage": "x_agent",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "e"
+     ],
+     "skip": [
+      2
+     ],
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "Run Destroy DEV again after fixing the cause."
+    },
+    {
+     "id": "p",
+     "stage": "x_plat",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "a"
+     ],
+     "outcome": "skipped"
+    },
+    {
+     "id": "n",
+     "stage": "x_net",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "p"
+     ],
+     "outcome": "skipped"
+    },
+    {
+     "id": "r",
+     "stage": "x_retry",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "n"
+     ],
+     "outcome": "skipped"
+    },
+    {
+     "id": "xc",
+     "stage": "x_check",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "r"
+     ],
+     "always": true,
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Leftovers are listed."
     }
    ]
   },
@@ -3918,6 +6937,317 @@ const DATA = {
      "outcome": "failed",
      "failAt": 1,
      "note": "Delete or explain each item."
+    }
+   ]
+  },
+  {
+   "id": "sec-pr",
+   "group": "Security scan",
+   "title": "Pull request, Snyk off",
+   "desc": "Runs beside CI on every pull request. Snyk is opt-in.",
+   "result": "Four jobs run; Snyk is skipped.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "into develop or main",
+    "entry": "security-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "drift",
+     "stage": "s_drift",
+     "lane": 0,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "audit",
+     "stage": "s_audit",
+     "lane": 1,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "snyk",
+     "stage": "s_snyk",
+     "lane": 1,
+     "via": "security-scan.yml",
+     "after": [
+      "audit"
+     ],
+     "outcome": "skipped",
+     "note": "SKIP_SNYK is not 'false'."
+    },
+    {
+     "id": "leaks",
+     "stage": "s_leaks",
+     "lane": 2,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "dep",
+     "stage": "s_dep",
+     "lane": 3,
+     "via": "security-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "sec-snyk",
+   "group": "Security scan",
+   "title": "Push with Snyk on",
+   "desc": "SKIP_SNYK is 'false': Snyk runs after pip-audit passes.",
+   "result": "All five jobs run.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "develop or main",
+    "entry": "security-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "drift",
+     "stage": "s_drift",
+     "lane": 0,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "audit",
+     "stage": "s_audit",
+     "lane": 1,
+     "via": "security-scan.yml",
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "snyk",
+     "stage": "s_snyk",
+     "lane": 1,
+     "via": "security-scan.yml",
+     "after": [
+      "audit"
+     ]
+    },
+    {
+     "id": "leaks",
+     "stage": "s_leaks",
+     "lane": 2,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "dep",
+     "stage": "s_dep",
+     "lane": 3,
+     "via": "security-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "sec-week",
+   "group": "Security scan",
+   "title": "Weekly scheduled run",
+   "desc": "Same jobs on a schedule, so new advisories are seen without a change.",
+   "result": "Findings fail the run.",
+   "trigger": {
+    "type": "schedule",
+    "title": "Mondays 06:00 UTC",
+    "ref": "default branch",
+    "entry": "security-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "drift",
+     "stage": "s_drift",
+     "lane": 0,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "audit",
+     "stage": "s_audit",
+     "lane": 1,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "snyk",
+     "stage": "s_snyk",
+     "lane": 1,
+     "via": "security-scan.yml",
+     "after": [
+      "audit"
+     ],
+     "outcome": "skipped",
+     "note": "SKIP_SNYK is not 'false'."
+    },
+    {
+     "id": "leaks",
+     "stage": "s_leaks",
+     "lane": 2,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "dep",
+     "stage": "s_dep",
+     "lane": 3,
+     "via": "security-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "sec-manual",
+   "group": "Security scan",
+   "title": "Manual run",
+   "desc": "Same jobs started by hand.",
+   "result": "Same result as the other triggers.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "chosen branch",
+    "entry": "security-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "drift",
+     "stage": "s_drift",
+     "lane": 0,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "audit",
+     "stage": "s_audit",
+     "lane": 1,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "snyk",
+     "stage": "s_snyk",
+     "lane": 1,
+     "via": "security-scan.yml",
+     "after": [
+      "audit"
+     ],
+     "outcome": "skipped",
+     "note": "SKIP_SNYK is not 'false'."
+    },
+    {
+     "id": "leaks",
+     "stage": "s_leaks",
+     "lane": 2,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "dep",
+     "stage": "s_dep",
+     "lane": 3,
+     "via": "security-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "sec-fork",
+   "group": "Security scan",
+   "title": "Fork or Dependabot PR",
+   "desc": "The rules token is not available: the drift check is skipped with a warning; the other jobs run.",
+   "result": "Drift runs again after the merge.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "fork or Dependabot",
+    "entry": "security-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "drift",
+     "stage": "s_drift",
+     "lane": 0,
+     "via": "security-scan.yml",
+     "skip": [
+      1,
+      2,
+      3
+     ]
+    },
+    {
+     "id": "audit",
+     "stage": "s_audit",
+     "lane": 1,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "snyk",
+     "stage": "s_snyk",
+     "lane": 1,
+     "via": "security-scan.yml",
+     "after": [
+      "audit"
+     ],
+     "outcome": "skipped",
+     "note": "SKIP_SNYK is not 'false'."
+    },
+    {
+     "id": "leaks",
+     "stage": "s_leaks",
+     "lane": 2,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "dep",
+     "stage": "s_dep",
+     "lane": 3,
+     "via": "security-scan.yml"
+    }
+   ]
+  },
+  {
+   "id": "sec-audit",
+   "group": "Security scan",
+   "title": "A dependency is vulnerable",
+   "desc": "pip-audit finds a known vulnerability.",
+   "result": "The run fails; Snyk is not spent.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "into develop",
+    "entry": "security-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "drift",
+     "stage": "s_drift",
+     "lane": 0,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "audit",
+     "stage": "s_audit",
+     "lane": 1,
+     "via": "security-scan.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "skip": [
+      2
+     ]
+    },
+    {
+     "id": "snyk",
+     "stage": "s_snyk",
+     "lane": 1,
+     "via": "security-scan.yml",
+     "after": [
+      "audit"
+     ],
+     "outcome": "skipped",
+     "note": "Needs pip-audit to pass."
+    },
+    {
+     "id": "leaks",
+     "stage": "s_leaks",
+     "lane": 2,
+     "via": "security-scan.yml"
+    },
+    {
+     "id": "dep",
+     "stage": "s_dep",
+     "lane": 3,
+     "via": "security-scan.yml"
     }
    ]
   }
