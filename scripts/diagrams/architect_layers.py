@@ -68,7 +68,7 @@ node(
     0,
     "D",
     "GitHub Actions",
-    "OIDC deploy role, guarded change sets",
+    "OIDC deploy role; change sets or checked plans",
     stroke=GREY,
     dashed=True,
 )
@@ -102,10 +102,22 @@ node("gateway", 3, "C", "AgentCore Gateway", "AWS managed; MCP, IAM auth, one ta
 node("table", 4, "A", "Quota table", "DynamoDB on demand, TTL, CMK")
 node("ssm", 4, "C", "SSM api-backends/ai pointers", "dns-name, hosted-zone-id ('none' when off)")
 node("dlq", 4, "D", "DLQ and alerts topic", "SQS and SNS, CMK; CloudWatch alarms e-mail")
-node("net", 5, "A", "Private VPC and NAT gateway", "2 AZ; interface endpoints in one zone")
+node(
+    "net",
+    5,
+    "A",
+    "Private VPC and NAT gateway",
+    "2 AZ; private /26 (/27 in dev with Terraform)",
+)
 node("cw", 5, "B", "CloudWatch", "logs 14/90 d, 10 alarms; flow log in prod")
 node("kms", 5, "C", "One CMK per environment", "table, logs, topic, DLQ, guardrail, gateway")
-node("cfn", 5, "D", "CloudFormation", "one root, five nested stacks")
+node(
+    "cfn",
+    5,
+    "D",
+    "CloudFormation (dev: or Terraform)",
+    "root + 5 nested stacks, or 6 Terragrunt units",
+)
 
 UP = -0.5
 cx = lambda col: COL[col] + BW / 2  # noqa: E731
@@ -207,7 +219,11 @@ bottom = d.legend(
         (9, "Failed NAT schedule deliveries and function runs go to the DLQ."),
         (10, "Ten CloudWatch alarms publish to the alerts topic, which sends the e-mail."),
         (11, "shared-resources reads the pointers and publishes the alias for the DNS repository."),
-        (12, "GitHub Actions deploys the root stack and its nested stacks."),
+        (
+            12,
+            "GitHub Actions deploys the root stack and its nested stacks; in dev with IAC_TOOL = "
+            "terraform it applies six units instead.",
+        ),
         (
             13,
             "The NAT function creates and deletes the NAT gateway and the private default route "
@@ -216,7 +232,12 @@ bottom = d.legend(
         ),
     ],
     notes=[
-        "Drawn from the CloudFormation templates; not yet checked against a deployment. Platform "
+        "Drawn from the CloudFormation templates and the Terraform configuration; dev has been "
+        "deployed with each tool.",
+        "Dev with Terraform: six Terragrunt units (platform: security, network, data; services: "
+        "scheduler, agent; edge: api) with their state in the state bucket of the account. prod "
+        "uses CloudFormation only.",
+        "Platform "
         "services are not wired: the functions and the harness log to CloudWatch, every store uses "
         "the CMK of the environment, the VPC hosts the API and tool functions and the harness "
         "network interfaces.",

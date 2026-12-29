@@ -10,3 +10,4 @@
 | [0006](0006-interface-endpoints-in-one-zone.md) | Interface endpoints in one availability zone | Accepted |
 | [0007](0007-error-taxonomy.md) | Error taxonomy and messages | Accepted |
 | [0008](0008-ai-host-name-contract.md) | Contract for the `ai` host name | Accepted |
+| [0009](0009-two-iac-tools-for-dev.md) | CloudFormation or Terraform for dev; amends 0001 | Accepted |

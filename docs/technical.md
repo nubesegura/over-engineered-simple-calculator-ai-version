@@ -13,6 +13,7 @@ What the code, the templates and the workflows define. Resources and names are i
 | `calc-tool` function | `aws/src/services/calc-tool` | Runs `calculator_core` for the gateway; accepts exactly `a`, `b` and `operation` |
 | `nat-scheduler` function | `aws/src/services/nat-scheduler` | Creates and deletes the NAT gateway and the private default route |
 | Templates | `aws/cloudformation` | One root stack with five nested stacks (CloudFormation and SAM) |
+| Terraform | `aws/terraform` | The same resources for dev, as six Terragrunt units ([below](#terraform-path-dev-only)) |
 | Delivery scripts | `aws/scripts` | Build, package, change set guard, deploy, smoke test, destroy and leftover check |
 | Evaluation | `aws/evaluation` | Dataset and runner that compare the two flows |
 
@@ -140,6 +141,7 @@ executes the same commands.
 | `docs` | Lint and tests of the scripts folder |
 | `python` | Lint, format, types, layer rules and tests (coverage 85 % or more) of the application |
 | `cloudformation` | `cfn-lint`, `sam validate --lint`, package build (no AWS call), `sam build` and `repo-name` tag check |
+| `terraform` | Block pins, format, `validate` and mocked tests of each component, and checks of the units without backend or credentials |
 | `scripts` | Lint, types and tests of the delivery scripts and the evaluation, including template and workflow tests |
 | `azure` | The placeholder folder exists |
 
@@ -163,10 +165,16 @@ Branches: `develop` deploys dev and `main` deploys prod.
 | `Deploy PROD` | Push to `main` when `DEPLOY_ON_PUSH` is `true`, or manual from `main` | CI, then the reusable deploy for `prod` |
 | `Destroy DEV` | Manual, from `develop` | Plan (default) or destroy of the dev environment |
 
-Modes of a manual dev deployment: `deploy` (default), and `review-only` or `evidence`, which behave the same: they
-create the change set, check it, delete it and execute nothing. Prod has no mode input.
+In dev, the variable `IAC_TOOL` selects the tool of `Deploy DEV` and `Destroy DEV`: unset or `cloudformation`, or
+`terraform`. Prod accepts CloudFormation only. Before any write, both workflows check which tool owns dev
+(CloudFormation: the root stack exists; Terraform: a state file holds a managed resource) and stop if it is the other
+one (a review only reports the owner).
 
-The deploy job runs, in order: build of the Lambda packages; front checks (configuration names, account, permissions
+Modes of a manual dev deployment: `deploy` (default), and `review-only` or `evidence`, which behave the same: they
+create the change set, check it, delete it and execute nothing. With Terraform both plan and check each unit and apply
+nothing; the packages are still uploaded, because a plan reads them. Prod has no mode input.
+
+With CloudFormation, the deploy job runs, in order: build of the Lambda packages; front checks (configuration names, account, permissions
 boundary, certificate, artifacts bucket, Cognito values, night window in dev and the prod gates); packaging and one
 root change set with its nested change sets; the guard and the template integrity check; execution; in prod,
 termination protection and stack policies; emptying of the default security group; NAT gateway on; smoke test (401
@@ -181,12 +189,55 @@ Guards:
   replacement of the harness endpoint or log group passes when the only property that could force it is the listed one
   (`HarnessId` or `LogGroupName`, compared by name) and the same change set updates the harness in place.
 - **One change at a time** per environment: deploy and destroy share a concurrency group.
-- **Night window (dev):** no deployment starts within 90 minutes before the NAT off time, and no destroy within 150
-  minutes before the NAT on time.
+- **Night window (dev):** no deployment starts within 90 minutes (Terraform: 120) before the NAT off time, and no
+  destroy within 150 minutes (Terraform: 270) before the NAT on time.
 - **Prod gates:** a recorded cost estimate and budget decision, a passed policy rehearsal and, after 2027-03-31, a web
   ACL.
 - **Failed first creation:** in dev a root stack in `ROLLBACK_COMPLETE` is deleted and created again; in prod it is
   left for a person.
+
+## Terraform path (dev only)
+
+The components in `aws/terraform/components` are run by Terragrunt from `aws/terraform/environments/dev`. Dev values are
+in `env.hcl` there; they repeat the dev parameter file of CloudFormation, so both change together.
+
+| Order | Unit | Group and limit | Content | Central modules |
+|---|---|---|---|---|
+| 1 | `platform/security` | `platform`, 25 min | Key, alerts topic, dead-letter queue | `kms-key`, `sns-topic`, `sqs-queue` |
+| 2 | `platform/network` | `platform` | VPC, endpoints, security groups, NAT address | `vpc`, `security-group` |
+| 3 | `platform/data` | `platform` | Quota table | `dynamodb-table` |
+| 4 | `services/scheduler` | `platform` | NAT function, schedules, two alarms | `lambda-function`, `nat-scheduler`, `cloudwatch-alarm` |
+| 5 | `services/agent` | `agent`, 50 min | Guardrail, tool, gateway, harness, `live` endpoint | `cloudwatch-alarm` |
+| 6 | `edge/api` | `edge`, 25 min | NAT on, then function, REST API, domain, alarms | `cloudwatch-alarm` |
+
+- **Modules.** The central modules come from the organization's shared Terraform modules repository at one pinned
+  version. `aws/terraform/block-pins.txt` records the tag and its commit, and CI fails if a source does not match. They
+  provide 54 of the 96 managed resources; the rest is written in the components.
+- **Pins.** Terraform and Terragrunt versions and checksums are in `scripts/ci/versions.env`. Components require
+  Terraform `~> 1.16` and `hashicorp/aws` 6.75.0, with committed lock files. `hashicorp/awscc` 1.112.0 is used only for
+  the harness endpoint, which the `aws` provider cannot move.
+- **State.** One state per unit in the S3 bucket of the account baseline, whose name is read from SSM and masked, with
+  the S3 lock file. Encryption is the default of the bucket. A state holds deployment values, so it is never copied out.
+- **Packages.** Built as for CloudFormation, zipped deterministically and stored in the artifacts bucket under a key
+  named by their content.
+- **Plan guard.** Each unit is planned to a file, checked by `aws/scripts/tf_guard.py` against
+  `aws/terraform/guard/`, and that same file is applied. Deletes, replacements and forgets are refused. The exceptions
+  are the API deployment and the guardrail version (the old guardrail versions stay in AWS), and the gateway, its
+  target, the harness and its endpoint when their creation failed. A destroy plan may only delete what the state holds.
+  The plan itself is never printed or kept: the log shows action, address and type.
+- **No rollback.** A failed run leaves a partial state and the next run continues. If the apply of `services/agent`
+  fails and 15 minutes of the group are left, it is planned, checked and applied once more.
+- **`live` endpoint.** Terraform does not read back the harness version that `live` serves, so a plan cannot see a
+  difference. After each apply of `services/agent` the script compares both in AWS and, if they differ, repairs `live`
+  with one update call. The smoke test fails if they still differ. A `live` endpoint that exists in AWS and not in the
+  state stops the deployment.
+- **Time limits.** Each group uses its own one-hour session. Five minutes before its limit Terraform is interrupted so
+  that it saves the state and releases the lock. A locked state stops the next run; nothing is unlocked automatically.
+
+After the units, the workflow runs the same smoke test. The rehearsal of the prod stack policies runs only with
+CloudFormation. A Terraform destroy runs the groups in the order `edge`, `agent`, `platform` (scheduler, data,
+security) and `network`; the network is retried up to three times while AWS releases the network interfaces of the
+harness.
 
 ## Configuration names
 
@@ -200,6 +251,7 @@ domain), `CertificateArn`, `CognitoUserPoolId`, `CognitoAppClientId`, `SupportEm
 | SSM parameter | Direction |
 |---|---|
 | `/addons/org/sam-artifacts/bucket-name` | Read: artifacts bucket |
+| `/addons/org/tfstate/bucket-name` | Read in dev: Terraform state bucket (ownership check and Terraform runs) |
 | `/oecalc/<env>/ai-certificate-arn` | Read: certificate of the custom domain |
 | `/oecalc/<env>/api-backends/ai/dns-name`, `.../hosted-zone-id` | Written: alias target for the DNS record |
 | `/oecalc/<env>/dns-contract/records/alias-ai` | Read by destroy: refuses while the record points at this API |
