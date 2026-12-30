@@ -147,7 +147,7 @@ executes the same commands.
 
 `CI` runs on pull requests to `develop` and `main` and as the first job of both deploy workflows; it has no push
 trigger of its own. `Custom rules scan` runs on pushes and pull requests to both branches: it applies the
-organization's Checkov rules, at a pinned commit, to `aws/` with the controls of the target environment. It is skipped
+organization's Checkov rules, always the newest version, to `aws/cloudformation` and `aws/terraform` with the controls of the target environment. It is skipped
 for pull requests from forks and from Dependabot, which have no access to the token. The repository variable
 `RUN_CI_ON_GITHUB` set to `false` skips the pull request and push runs; a manual deployment always runs the checks.
 

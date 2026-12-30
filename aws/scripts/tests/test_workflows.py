@@ -157,13 +157,13 @@ class TestSecurityOfTheWorkflows:
         assert users[0]["uses"].startswith("actions/checkout@")
         assert users[0]["with"]["token"] == "${{ secrets.CHECKOV_RULES_READ_TOKEN }}"  # noqa: S105
 
-    def test_the_custom_rules_scan_skips_dependabot_and_forks_and_pins_its_rules(self) -> None:
+    def test_the_custom_rules_scan_skips_dependabot_and_forks_and_uses_the_newest_rules(self) -> None:
         data = load(RULES_FILE)
         condition = normalized(data["jobs"]["custom-rules-scan"]["if"])
         assert condition.startswith("vars.RUN_CI_ON_GITHUB != 'false' &&")
         assert "dependabot[bot]" in condition
         assert "github.event.pull_request.head.repo.full_name == github.repository" in condition
-        assert re.fullmatch(r"[0-9a-f]{40}", data["env"]["RULES_COMMIT"].split()[0])
+        assert data["env"]["RULES_REF"] == "main"
         setup = next(s for s in data["jobs"]["custom-rules-scan"]["steps"] if "setup-python" in s.get("uses", ""))
         assert str(setup["with"]["python-version"]) == dict_versions()["PYTHON_VERSION"]
 
