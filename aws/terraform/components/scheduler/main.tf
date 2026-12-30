@@ -7,7 +7,7 @@ locals {
 
 # Both schedules and their role. It also gives the NAT statements of the function role.
 module "nat_schedules" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/nat-scheduler?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/nat-scheduler?ref=v1.0.0"
 
   context     = var.context
   region_code = var.region_code
@@ -31,7 +31,7 @@ module "nat_schedules" {
 }
 
 module "nat_function" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/lambda-function?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/lambda-function?ref=v1.0.0"
 
   context         = var.context
   region_code     = var.region_code
@@ -81,7 +81,7 @@ resource "aws_lambda_function_event_invoke_config" "nat" {
 }
 
 module "alarms" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/cloudwatch-alarm?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/cloudwatch-alarm?ref=v1.0.0"
 
   context     = var.context
   region_code = var.region_code

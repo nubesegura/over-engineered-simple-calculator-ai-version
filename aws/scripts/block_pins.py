@@ -29,7 +29,7 @@ REMOTE = "https://github.com/nubesegura/nubesegura-terraform-modules.git"
 ANY_SOURCE = re.compile(r"(?<![\w-])source\"?(?:\s|/\*.*?\*/)*=(?!=)", re.DOTALL)
 SOURCE_LINE = re.compile(r'\s*source\s*=\s*"([^"]*)"\s*(?:(?:#|//).*)?')
 BLOCK = re.compile(
-    r"git::https://github\.com/nubesegura/nubesegura-terraform-modules\.git//blocks/[a-z0-9-]+"
+    r"git::https://github\.com/nubesegura/nubesegura-terraform-modules\.git//blocks/(?:(?:aws|gcp)/)?[a-z0-9-]+"
     r"\?ref=(v\d+\.\d+\.\d+)"
 )
 LOCAL = re.compile(r"hashicorp/(?:aws|awscc)|\$\{get_repo_root\(\)\}/aws/terraform//components/[a-z0-9-]+")

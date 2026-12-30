@@ -108,4 +108,4 @@ def test_a_remote_that_cannot_be_read_fails(tmp_path: Path, monkeypatch: pytest.
 
 def test_the_versioned_pin_file_records_the_release() -> None:
     pins = Path(__file__).resolve().parents[2] / "terraform" / "block-pins.txt"
-    assert f"v0.11.0 {COMMIT}" in pins.read_text(encoding="utf-8").splitlines()
+    assert "v1.0.0 85f936cd3978aefcd1e35d403032537e7353566f" in pins.read_text(encoding="utf-8").splitlines()

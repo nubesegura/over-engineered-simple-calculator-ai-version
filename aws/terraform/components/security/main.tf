@@ -144,7 +144,7 @@ locals {
 }
 
 module "kms_key" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/kms-key?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/kms-key?ref=v1.0.0"
 
   context          = var.context
   region_code      = var.region_code
@@ -162,7 +162,7 @@ module "kms_key" {
 
 # The key policy limits publishing to the alarms of this backend; the topic policy allows the account alarms.
 module "sns_topic" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/sns-topic?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/sns-topic?ref=v1.0.0"
 
   context     = var.context
   region_code = var.region_code
@@ -177,7 +177,7 @@ module "sns_topic" {
 
 # No alarm here: the scheduler unit creates it, with both the alarm and the OK actions.
 module "dead_letter_queue" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/sqs-queue?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/sqs-queue?ref=v1.0.0"
 
   context     = var.context
   region_code = var.region_code
