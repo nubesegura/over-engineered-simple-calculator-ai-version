@@ -42,6 +42,7 @@ not been deployed.
 
 - [Functional](docs/functional.md), [technical](docs/technical.md), [architecture](docs/architecture.md) (resource
   inventory) and [runbook](docs/runbook.md).
+- [IaC resource mapping](docs/iac-resource-mapping.md): CloudFormation and Terraform side by side.
 - [API contract](docs/openapi.yaml) and [decision records](docs/adr/README.md).
 - Diagrams: [layers](docs/architect_layers.png), [components](docs/architect_components.png),
   [architecture scenarios](docs/architecture-scenarios.html) and
