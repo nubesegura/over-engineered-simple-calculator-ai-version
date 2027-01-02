@@ -127,9 +127,9 @@ it for you. Record the rehearsal result before destroying.
 
 Prerequisites, in addition to those above:
 
-- Before **each** `Deploy PROD`, the code to be released is deployed and verified in dev **with CloudFormation**, from a
-  `develop` commit whose content is the same as what `main` will have. A deployment with Terraform does not count. If
-  Terraform owns dev, [change the tool](#infrastructure-tool-of-dev) first.
+- Before **each** `Deploy PROD`, the code to be released is deployed and verified in dev **with CloudFormation**, in a
+  dev window of its own, from a `develop` commit whose content is the same as what `main` will have. A deployment with
+  Terraform does not count. If Terraform owns dev, [change the tool](#infrastructure-tool-of-dev) first.
 - The commit ids of `develop` and `main` differ and no workflow compares their content: the operator does. After the
   merge into `main` and before starting `Deploy PROD`, this must print nothing:
 
@@ -230,8 +230,22 @@ stack (up to two hours: the harness releases its network interfaces late) and ru
 With Terraform, `plan` lists the deletions of each unit and changes nothing. `destroy` checks the NAT gateway before
 each step and then removes `edge/api`, `services/agent` (with the runtime log groups of the harness), the scheduler,
 data and security units and, last, the network, which it retries up to three times while AWS releases the harness
-interfaces. The job can take up to 270 minutes. This destroy path is covered by tests but has not yet been run against
-a deployed environment.
+interfaces.
+
+The one Terraform destroy of a deployed dev environment observed so far was interrupted on purpose between two steps and
+run again. The second run continued from the saved state, finished in about 23 minutes without retrying the network, and
+the leftover check found nothing left. Approximate times:
+
+| Group | Removes | Time |
+|---|---|---|
+| `edge` | NAT gateway off, then `edge/api` | 2 minutes |
+| `agent` | `services/agent` | 8 minutes |
+| `platform` | Scheduler, data and security | 2 minutes |
+| `network` | Network | 13 minutes |
+
+`edge` was removed by the first run; the second one passed over it in a few seconds. A `plan` run took about 2 minutes.
+The job limit of 270 minutes leaves room for the time limits of the groups and the network retries; it is not the usual
+duration. A cancelled run still runs the leftover check, which then fails and lists what remains.
 
 An interrupted Terraform destroy is run again: it skips the units that are already empty and turns the NAT gateway off
 again if the morning schedule created it. Avoid cancelling a run during an apply, which can leave the state locked. If

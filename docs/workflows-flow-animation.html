@@ -69,8 +69,8 @@ details{background:var(--panel);border:1px solid var(--line);margin-bottom:8px;p
 <script>
 const DATA = {
  "title": "AI version: GitHub Actions pipelines",
- "subtitle": "What the workflow files and their scripts define. Every scenario is read from the code; no run is recorded here.",
- "asOf": "2026-12-29",
+ "subtitle": "What the workflow files and their scripts define. Scenarios are read from the code; only those marked Observed were also seen in a real run.",
+ "asOf": "2027-01-02",
  "source": ".github/workflows, .github/actions, scripts and aws/scripts (working tree, develop)",
  "files": {
   "security-scan.yml": {
@@ -6277,7 +6277,7 @@ const DATA = {
    "id": "tx-plan",
    "group": "Destroy DEV (Terraform)",
    "title": "Plan (default)",
-   "desc": "Reads only: NAT, blockers and a guarded destroy plan of every unit that has resources. Read from the workflow and scripts; a Terraform destroy has not been run.",
+   "desc": "Reads only: NAT, blockers and a guarded destroy plan of every unit that has resources. Observed: a plan run ended clean.",
    "result": "Nothing is changed.",
    "trigger": {
     "type": "manual",
@@ -6369,8 +6369,8 @@ const DATA = {
    "id": "tx-ok",
    "group": "Destroy DEV (Terraform)",
    "title": "Destroy, expected order",
-   "desc": "Edge, agent, platform, network, then the leftover check. Read from the workflow and scripts; a Terraform destroy has not been run.",
-   "result": "Expected: states empty and nothing left with the repository tags.",
+   "desc": "Edge, agent, platform, network, then the leftover check. Observed across two runs: the first was cancelled on purpose after the edge group, and a second one finished the destroy, with nothing left to remove in edge.",
+   "result": "Observed: the second run ended green, with no network retry and nothing left in the leftover check.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
@@ -6455,7 +6455,7 @@ const DATA = {
    "id": "tx-retry",
    "group": "Destroy DEV (Terraform)",
    "title": "Network needs a retry",
-   "desc": "The network destroy fails while AWS holds the harness interfaces; a retry finishes it. Read from the workflow and scripts; a Terraform destroy has not been run.",
+   "desc": "The network destroy fails while AWS holds the harness interfaces; a retry finishes it. Read from the workflow and scripts; this case has not happened in a run.",
    "result": "Expected: the first retry removes the network; retries 2 and 3 do not run.",
    "trigger": {
     "type": "manual",
@@ -6549,7 +6549,7 @@ const DATA = {
    "id": "tx-stuck",
    "group": "Destroy DEV (Terraform)",
    "title": "Network never releases",
-   "desc": "All retries fail, or less than 50 minutes of the job are left. Read from the workflow and scripts; a Terraform destroy has not been run.",
+   "desc": "All retries fail, or less than 50 minutes of the job are left. Read from the workflow and scripts; this case has not happened in a run.",
    "result": "The job fails and reports what is left; run Destroy DEV again.",
    "trigger": {
     "type": "manual",
@@ -6643,7 +6643,7 @@ const DATA = {
    "id": "tx-fail",
    "group": "Destroy DEV (Terraform)",
    "title": "A unit fails to destroy",
-   "desc": "The agent step fails; later units are not touched. Read from the workflow and scripts; a Terraform destroy has not been run.",
+   "desc": "The agent step fails; later units are not touched. Read from the workflow and scripts; this case has not happened in a run.",
    "result": "The job fails; the leftover check still runs and lists what remains.",
    "trigger": {
     "type": "manual",
