@@ -89,7 +89,7 @@ locals {
 }
 
 module "vpc" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/vpc?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/vpc?ref=v1.0.0"
 
   context     = var.context
   region_code = var.region_code
@@ -154,7 +154,7 @@ resource "aws_vpc_endpoint" "interface" {
 
 # A new description replaces a group.
 module "api_security_group" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/security-group?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/security-group?ref=v1.0.0"
 
   context     = var.context
   region_code = var.region_code
@@ -167,7 +167,7 @@ module "api_security_group" {
 }
 
 module "harness_security_group" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/security-group?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/security-group?ref=v1.0.0"
 
   context     = var.context
   region_code = var.region_code
@@ -180,7 +180,7 @@ module "harness_security_group" {
 }
 
 module "tool_security_group" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/security-group?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/security-group?ref=v1.0.0"
 
   context     = var.context
   region_code = var.region_code
@@ -193,7 +193,7 @@ module "tool_security_group" {
 }
 
 module "endpoint_security_group" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/security-group?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/security-group?ref=v1.0.0"
 
   context     = var.context
   region_code = var.region_code

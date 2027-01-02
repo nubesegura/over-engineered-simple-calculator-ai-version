@@ -6,7 +6,7 @@ locals {
 }
 
 module "quota_table" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/dynamodb-table?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/dynamodb-table?ref=v1.0.0"
 
   context     = var.context
   region_code = var.region_code

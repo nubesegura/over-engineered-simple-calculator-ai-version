@@ -163,7 +163,7 @@ resource "aws_lambda_function" "tool" {
 }
 
 module "tool_alarm" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/cloudwatch-alarm?ref=v0.11.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/cloudwatch-alarm?ref=v1.0.0"
 
   context     = var.context
   region_code = var.region_code
